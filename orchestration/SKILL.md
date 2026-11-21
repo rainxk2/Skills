@@ -261,8 +261,10 @@ For cleanup failures, lifecycle details, and terminal-file formats, read
 [operations.md](references/operations.md) **only when needed**. Do not load it as startup context.
 
 **Final report.** Every run, whatever its status, ends with three things in the run directory:
-`outcome.md`, `report/report.pdf`, and `report/report_1.png`, `report_2.png`, and so on (one picture
-per task in order, then the diagram; the PDF has the same parts, one per page). A task may also get
+`outcome.md`, the report PDF, and `report/report_1.png`, `report_2.png`, and so on (one picture
+per task in order, then the diagram; the PDF has the same parts, one per page). The PDF is named
+after the run's pull requests, smallest number first: `report/report-pr_143_144_145.pdf`. A run
+with no pull request gets `report/report.pdf`. A task may also get
 a video, `report/vreport_N` (see Video below). Before `outcome.md`, build the report yourself. Do not hand it to a
 worker: you know the whole run. Write it in the language the operator speaks in this run (Korean
 operator, Korean report; English operator, English report). A Korean report is written in 음슴체,
@@ -290,17 +292,20 @@ pictures, and only the ones you put in the report. Write two working files in th
   `left` and `top` are the circle's centre in percent of the picture's width and height; `width`
   is its diameter in percent of the picture's width.
 - `report.excalidraw`: one diagram explaining the whole run, what was built and how the parts
-  connect, made with the builder described in `~/.claude/skills/excalidraw/SKILL.md`.
+  connect, made with the builder described in `~/.claude/skills/excalidraw/SKILL.md`. The operator
+  wants Excalidraw's hand-drawn look: keep the builder's sketchy lines and handwriting font, and
+  never set `roughness: 0` or another `fontFamily`. The build puts both back if you do.
 
 Then build the report with the adjacent `build-report.mjs`, one command, never by hand. It needs a
 connection and Edge or Chrome:
 
 ```text
-node BUILD RUNDIR
+node BUILD RUNDIR --pr 143 --pr 144 --pr 145
 ```
 
-It draws the diagram into the page, writes `report/report.pdf` and the numbered pictures, and
-removes the two working files. Link `report/report.pdf` from `outcome.md`. A report that fails does
+Give `--pr` once for every pull request the run opened, in any order; leave it out when there is
+none. It draws the diagram into the page, writes the PDF and the numbered pictures, and removes the
+two working files. Link the PDF from `outcome.md`. A report that fails does
 not change the run's status: say so in `outcome.md` and finish.
 
 **Video.** A video is optional. Ask for one when the operator requested video, or when you judge

@@ -1,8 +1,9 @@
 // Builds the operator's final report from the two working files the Orchestrator wrote:
-//   node build-report.mjs RUNDIR [--video N=PATH ...]
+//   node build-report.mjs RUNDIR [--pr NUMBER ...] [--video N=PATH ...]
 // Reads RUNDIR/report.html and RUNDIR/report.excalidraw and writes, in RUNDIR/report/:
 //   report_1.png …  one picture per part: each task <section> in order, then the diagram
-//   report.pdf      the same parts, one per page, each page exactly the size of its part
+//   report.pdf      the same parts, one per page, each page exactly the size of its part;
+//                   named report-pr_143_144.pdf when the run's pull requests are given
 //   vreport_N.ext   a copy of the video given for part N (`--video 2=tasks/t002/demo.webm`)
 // then removes the two working files, so the run keeps only finished things. Anything on the page
 // outside a task <section> and the diagram (a title, a footer) is left out.
@@ -35,20 +36,35 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const unavailable = (why) => Object.assign(new Error(why), { unavailable: true });
 
 const [runDir, ...rest] = process.argv.slice(2);
-assert(runDir, "usage: node build-report.mjs RUNDIR [--video N=PATH ...]");
+assert(runDir, "usage: node build-report.mjs RUNDIR [--pr NUMBER ...] [--video N=PATH ...]");
 const videos = [];
+const prs = new Set();
 for (let i = 0; i < rest.length; i += 2) {
-  const m = rest[i] === "--video" && /^(\d+)=(.+)$/.exec(rest[i + 1] || "");
-  assert(m, `unknown argument: ${rest.slice(i, i + 2).join(" ")} (expected --video N=PATH)`);
-  const file = path.resolve(runDir, m[2]);
-  assert(existsSync(file), `video not found: ${file}`);
-  videos.push({ part: Number(m[1]), file });
+  const [flag, value = ""] = rest.slice(i, i + 2);
+  const video = flag === "--video" && /^(\d+)=(.+)$/.exec(value);
+  if (flag === "--pr" && /^\d+$/.test(value)) {
+    prs.add(Number(value));
+  } else if (video) {
+    const file = path.resolve(runDir, video[2]);
+    assert(existsSync(file), `video not found: ${file}`);
+    videos.push({ part: Number(video[1]), file });
+  } else {
+    assert.fail(`unknown argument: ${flag} ${value} (expected --pr NUMBER or --video N=PATH)`);
+  }
 }
+// The PDF carries the run's pull requests in its name, smallest first.
+const pdfName = prs.size ? `report-pr_${[...prs].sort((a, b) => a - b).join("_")}.pdf` : "report.pdf";
 const htmlPath = path.join(runDir, "report.html");
 const scenePath = path.join(runDir, "report.excalidraw");
 const outDir = path.join(runDir, "report");
 const scene = JSON.parse(readFileSync(scenePath, "utf8"));
 assert(Array.isArray(scene.elements) && scene.elements.length > 0, `${scenePath}: no elements`);
+// The operator wants the diagram hand-drawn, whatever the scene says: sketchy lines and the
+// handwriting font (5 is Excalifont; Excalidraw adds its handwriting fallback for Korean).
+for (const e of scene.elements) {
+  if (!e.roughness) e.roughness = 1;
+  if (e.type === "text") e.fontFamily = 5;
+}
 const html = readFileSync(htmlPath, "utf8");
 const slot = '<div id="diagram"></div>';
 const at = html.includes(slot) ? html.indexOf(slot) : html.lastIndexOf("</body>");
@@ -179,9 +195,9 @@ async function build() {
     const pdf = (await send("Page.printToPDF", { printBackground: true, preferCSSPageSize: true })).data;
 
     mkdirSync(outDir, { recursive: true });
-    for (const name of readdirSync(outDir)) if (/^(report_\d+\.png|report\.pdf|vreport_\d+\.\w+)$/.test(name)) rmSync(path.join(outDir, name));
+    for (const name of readdirSync(outDir)) if (/^(report_\d+\.png|report(-pr[_\d]+)?\.pdf|vreport_\d+\.\w+)$/.test(name)) rmSync(path.join(outDir, name));
     shots.forEach((data, i) => writeFileSync(path.join(outDir, `report_${i + 1}.png`), Buffer.from(data, "base64")));
-    writeFileSync(path.join(outDir, "report.pdf"), Buffer.from(pdf, "base64"));
+    writeFileSync(path.join(outDir, pdfName), Buffer.from(pdf, "base64"));
     for (const v of videos) copyFileSync(v.file, path.join(outDir, `vreport_${v.part}${path.extname(v.file)}`));
     return shots.length;
   } finally {
@@ -196,7 +212,7 @@ try {
   const count = await build();
   rmSync(htmlPath);
   rmSync(scenePath);
-  console.log(`report built in ${outDir}: report.pdf, report_1.png to report_${count}.png${videos.length ? `, ${videos.length} video(s)` : ""}`);
+  console.log(`report built in ${outDir}: ${pdfName}, report_1.png to report_${count}.png${videos.length ? `, ${videos.length} video(s)` : ""}`);
 } catch (e) {
   if (!e.unavailable) throw e;
   console.error(`report not built: ${e.message}`);
