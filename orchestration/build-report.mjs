@@ -1,0 +1,204 @@
+// Builds the operator's final report from the two working files the Orchestrator wrote:
+//   node build-report.mjs RUNDIR [--video N=PATH ...]
+// Reads RUNDIR/report.html and RUNDIR/report.excalidraw and writes, in RUNDIR/report/:
+//   report_1.png …  one picture per part: each task <section> in order, then the diagram
+//   report.pdf      the same parts, one per page, each page exactly the size of its part
+//   vreport_N.ext   a copy of the video given for part N (`--video 2=tasks/t002/demo.webm`)
+// then removes the two working files, so the run keeps only finished things. Anything on the page
+// outside a task <section> and the diagram (a title, a footer) is left out.
+//
+// The diagram is drawn by Excalidraw's own code and goes where the page has
+// `<div id="diagram"></div>`, else at the end. Everything runs in a headless Edge or Chrome, and the
+// diagram's code comes from esm.sh, so building needs a connection. Exit code 2 means it could not
+// be built here (no browser, no connection); nothing is written or removed.
+import { spawn } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import assert from "node:assert";
+
+const LIB = "https://esm.sh/@excalidraw/excalidraw@0.18.0/dist/prod/";
+const BROWSERS = [
+  "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+  "/usr/bin/google-chrome",
+  "/usr/bin/chromium",
+  "/usr/bin/chromium-browser",
+];
+const WIDTH = 1100; // layout width of every part, in CSS pixels
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Thrown for "cannot be built on this machine right now"; everything else is a real defect.
+const unavailable = (why) => Object.assign(new Error(why), { unavailable: true });
+
+const [runDir, ...rest] = process.argv.slice(2);
+assert(runDir, "usage: node build-report.mjs RUNDIR [--video N=PATH ...]");
+const videos = [];
+for (let i = 0; i < rest.length; i += 2) {
+  const m = rest[i] === "--video" && /^(\d+)=(.+)$/.exec(rest[i + 1] || "");
+  assert(m, `unknown argument: ${rest.slice(i, i + 2).join(" ")} (expected --video N=PATH)`);
+  const file = path.resolve(runDir, m[2]);
+  assert(existsSync(file), `video not found: ${file}`);
+  videos.push({ part: Number(m[1]), file });
+}
+const htmlPath = path.join(runDir, "report.html");
+const scenePath = path.join(runDir, "report.excalidraw");
+const outDir = path.join(runDir, "report");
+const scene = JSON.parse(readFileSync(scenePath, "utf8"));
+assert(Array.isArray(scene.elements) && scene.elements.length > 0, `${scenePath}: no elements`);
+const html = readFileSync(htmlPath, "utf8");
+const slot = '<div id="diagram"></div>';
+const at = html.includes(slot) ? html.indexOf(slot) : html.lastIndexOf("</body>");
+assert(at >= 0, `${htmlPath}: no ${slot} and no </body>`);
+
+// The page that draws the diagram: it leaves the picture, or why it failed, in window.__diagram.
+const drawPage = `<!doctype html><meta charset="utf-8">
+<script type="application/json" id="scene">${JSON.stringify(scene).replace(/</g, "\\u003c")}</script>
+<script type="importmap">{"imports":{"react":"https://esm.sh/react@19.0.0","react/jsx-runtime":"https://esm.sh/react@19.0.0/jsx-runtime","react-dom":"https://esm.sh/react-dom@19.0.0"}}</script>
+<script type="module">
+try {
+  window.EXCALIDRAW_ASSET_PATH = "${LIB}";
+  const { exportToSvg } = await import("${LIB}index.js?external=react,react-dom");
+  const scene = JSON.parse(document.getElementById("scene").textContent);
+  const svg = await exportToSvg({
+    elements: scene.elements,
+    appState: { ...scene.appState, exportBackground: true },
+    files: scene.files || {},
+  });
+  svg.style.cssText = "max-width:100%;height:auto";
+  window.__diagram = { svg: svg.outerHTML };
+} catch (e) {
+  window.__diagram = { error: String(e) };
+}
+</script>`;
+
+// Lays the report out as a stack of parts, each in its own box of fixed width, and gives every box
+// a print page of exactly its own size. The pictures and the PDF pages are then the same boxes, so
+// no part is ever split across pages or left with a half-empty page.
+const LAYOUT = `(async () => {
+  await document.fonts.ready;
+  await Promise.all([...document.images].map((i) => i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; })));
+  const missing = [...document.images].filter((i) => !i.naturalWidth).map((i) => i.getAttribute("src"));
+  const found = [...document.querySelectorAll("section, #diagram")].filter((e) => !e.parentElement.closest("section, #diagram"));
+  const background = getComputedStyle(document.body).backgroundColor;
+  const boxes = found.map((part) => {
+    const box = document.createElement("div");
+    box.className = "report-page";
+    part.replaceWith(box);
+    box.append(part);
+    return box;
+  });
+  // Everything that is not a part or an ancestor of one is left out, and the ancestors lose their
+  // own spacing so the boxes stack edge to edge.
+  const keep = new Set();
+  for (const box of boxes) for (let e = box.parentElement; e; e = e.parentElement) keep.add(e);
+  for (const a of keep) {
+    a.style.cssText += ";display:block!important;margin:0!important;padding:0!important;border:0!important;width:auto!important;max-width:none!important;min-height:0!important";
+    for (const c of a.children) if (!keep.has(c) && !boxes.includes(c)) c.style.setProperty("display", "none", "important");
+  }
+  const style = document.createElement("style");
+  style.textContent = ".report-page{box-sizing:border-box;width:${WIDTH}px;padding:24px;overflow:hidden;break-before:page;break-inside:avoid;background:" +
+    (background === "rgba(0, 0, 0, 0)" ? "#ffffff" : background) + "}.report-page>*{margin:0!important;max-width:none!important}";
+  document.head.append(style);
+  const pages = boxes.map((box, i) => {
+    const height = Math.ceil(box.getBoundingClientRect().height);
+    box.style.height = height + "px";
+    box.style.page = "part" + i;
+    style.textContent += "@page part" + i + "{size:${WIDTH}px " + height + "px;margin:0}";
+    const r = box.getBoundingClientRect();
+    return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height };
+  });
+  return JSON.stringify({ pages, missing, total: document.documentElement.scrollHeight });
+})()`;
+
+async function build() {
+  const browser = BROWSERS.find((p) => existsSync(p));
+  if (!browser) throw unavailable("no Edge or Chrome found");
+  const work = mkdtempSync(path.join(os.tmpdir(), "build-report-"));
+  // Beside report.html, so its relative picture paths still resolve.
+  const page = path.join(runDir, ".report-build.html");
+  writeFileSync(path.join(work, "draw.html"), drawPage);
+  const proc = spawn(browser, ["--headless=new", "--disable-gpu", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${path.join(work, "profile")}`, pathToFileURL(path.join(work, "draw.html")).href], { stdio: "ignore" });
+  try {
+    // The browser writes the debugging port it picked into its profile.
+    const portFile = path.join(work, "profile", "DevToolsActivePort");
+    for (let i = 0; i < 40 && !existsSync(portFile); i++) await sleep(250);
+    if (!existsSync(portFile)) throw unavailable("the browser did not start");
+    const port = readFileSync(portFile, "utf8").split("\n")[0].trim();
+    let target;
+    for (let i = 0; i < 20 && !target; i++) {
+      target = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).then((l) => l.find((t) => t.type === "page")).catch(() => null);
+      if (!target) await sleep(250);
+    }
+    if (!target) throw unavailable("the browser opened no page");
+    const ws = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(unavailable("no connection to the browser")); });
+    let seq = 0;
+    const waiting = new Map();
+    ws.onmessage = (m) => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d); waiting.delete(d.id); };
+    const send = (method, params = {}) => new Promise((resolve, reject) => {
+      waiting.set(++seq, (d) => (d.error ? reject(new Error(`${method}: ${d.error.message}`)) : resolve(d.result)));
+      ws.send(JSON.stringify({ id: seq, method, params }));
+    });
+    // A page that is still loading has no context to evaluate in; that reads as "not yet".
+    const evaluate = (expression) => send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }).then((r) => r.result?.value, () => undefined);
+
+    let svg;
+    for (let i = 0; i < 120 && !svg; i++) {
+      const drawn = JSON.parse((await evaluate("JSON.stringify(window.__diagram || null)")) || "null");
+      if (drawn?.error) throw unavailable(`the diagram could not be drawn: ${drawn.error} (is there a connection?)`);
+      svg = drawn?.svg;
+      if (!svg) await sleep(500);
+    }
+    if (!svg) throw unavailable("the diagram was not drawn within 60 seconds (is there a connection?)");
+
+    writeFileSync(page, html.slice(0, at) + `<div id="diagram">${svg}</div>` + html.slice(at + (html.includes(slot) ? slot.length : 0)));
+    await send("Emulation.setDeviceMetricsOverride", { width: WIDTH, height: 900, deviceScaleFactor: 2, mobile: false });
+    // The PDF uses the page's screen look, so its pages match the pictures.
+    await send("Emulation.setEmulatedMedia", { media: "screen" });
+    await send("Page.navigate", { url: pathToFileURL(page).href });
+    let ready = false;
+    for (let i = 0; i < 60 && !ready; i++) {
+      ready = (await evaluate(`location.href.endsWith(".report-build.html") && document.readyState === "complete"`)) === true;
+      if (!ready) await sleep(250);
+    }
+    assert(ready, "the report page did not load");
+    const { pages, missing, total } = JSON.parse(await evaluate(LAYOUT));
+    assert.equal(missing.length, 0, `${htmlPath}: pictures not found: ${missing.join(", ")}`);
+    assert(pages.length > 0, `${htmlPath}: no task <section> and no diagram to report`);
+    for (const v of videos) assert(v.part >= 1 && v.part <= pages.length, `--video ${v.part}=…: the report has parts 1 to ${pages.length}`);
+
+    // One window as tall as the whole stack, so every part can be captured where it lies.
+    // shortcut: capped at 15000px; capture taller reports part by part with a scroll.
+    await send("Emulation.setDeviceMetricsOverride", { width: WIDTH, height: Math.min(15000, Math.ceil(total)), deviceScaleFactor: 2, mobile: false });
+    const shots = [];
+    for (const clip of pages) shots.push((await send("Page.captureScreenshot", { format: "png", clip: { ...clip, scale: 1 } })).data);
+    const pdf = (await send("Page.printToPDF", { printBackground: true, preferCSSPageSize: true })).data;
+
+    mkdirSync(outDir, { recursive: true });
+    for (const name of readdirSync(outDir)) if (/^(report_\d+\.png|report\.pdf|vreport_\d+\.\w+)$/.test(name)) rmSync(path.join(outDir, name));
+    shots.forEach((data, i) => writeFileSync(path.join(outDir, `report_${i + 1}.png`), Buffer.from(data, "base64")));
+    writeFileSync(path.join(outDir, "report.pdf"), Buffer.from(pdf, "base64"));
+    for (const v of videos) copyFileSync(v.file, path.join(outDir, `vreport_${v.part}${path.extname(v.file)}`));
+    return shots.length;
+  } finally {
+    proc.kill();
+    await sleep(300);
+    rmSync(page, { force: true });
+    rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+}
+
+try {
+  const count = await build();
+  rmSync(htmlPath);
+  rmSync(scenePath);
+  console.log(`report built in ${outDir}: report.pdf, report_1.png to report_${count}.png${videos.length ? `, ${videos.length} video(s)` : ""}`);
+} catch (e) {
+  if (!e.unavailable) throw e;
+  console.error(`report not built: ${e.message}`);
+  process.exit(2);
+}
