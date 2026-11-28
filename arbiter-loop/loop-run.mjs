@@ -231,7 +231,7 @@ function workflowSkillsError(cfg) {
     if (!item || typeof item !== "object" || Array.isArray(item)) {
       return { reason: "loop_config_skills_invalid", message: `loop.json workflowSkills.${workflow} must be an object` };
     }
-    for (const key of [...(workflow === "orchestration" ? [] : ["grillMe"]), "iHaveAdhd", ...(workflow === "committee" ? [] : ["ponytail"])]) {
+    for (const key of [...(workflow === "orchestration" ? [] : ["grillMe"]), "iHaveAdhd"]) {
       if (item[key] !== undefined && typeof item[key] !== "boolean") {
         return { reason: "loop_config_skills_invalid", message: `loop.json workflowSkills.${workflow}.${key} must be a boolean` };
       }
@@ -244,7 +244,6 @@ function stageSkills(cfg, workflow) {
   const prefs = cfg.workflowSkills || {};
   return {
     iHaveAdhd: prefs.loop?.iHaveAdhd === true || prefs[workflow]?.iHaveAdhd === true,
-    ponytail: workflow === "orchestration" && (prefs.loop?.ponytail === true || prefs.orchestration?.ponytail === true),
   };
 }
 
@@ -1060,7 +1059,6 @@ function arbiterPrompt({ dir, n, problemFile, repo, seed, planCopy = null, prior
     "Write D1 yourself, run the rounds with the spawn script, and finish with exactly one terminal file.",
     `Only after the terminal file and its seat disclosure are finalized, write ${marker} atomically by writing a temporary file in ${dir} and renaming it. Its JSON fields must be exactly judgementNumber (number ${n}), terminalFilename (the exact terminal filename), terminalSha256 (the SHA-256 of the finalized terminal bytes), and intentNonce (the nonce from adoption-intent.md when present, otherwise a fresh non-empty nonce). Do not write the ready marker before disclosure succeeds.`,
   ];
-  parts.push("No auto-Ponytail; explicit ponytail-* OK for you, never C1/C2.");
   if (optionalSkills.iHaveAdhd) {
     parts.push("Read and follow the installed i-have-adhd/SKILL.md for your user-facing output; do not pass it to C1 or C2.");
   }
@@ -1185,9 +1183,6 @@ function orchestratorPrompt({ dir, runNo, repo, verdictFile, planCopy = null, as
     "a bare lowercase line, no heading, no bold, no backticks — where <value> is one of shipped,",
     "escalated, failed-procedural, stopped. Write any prettier restatement below it, not instead of it.",
   ];
-  parts.push(optionalSkills.ponytail
-    ? "No auto-Ponytail for you; explicit ponytail-* OK. Pass --ponytail to every Implementer run-role call."
-    : "Ponytail off for Implementers; explicit ponytail-* OK for you.");
   if (optionalSkills.iHaveAdhd) {
     parts.push("Read and follow the installed i-have-adhd/SKILL.md for your user-facing output; do not pass it to dispatched roles.");
   }

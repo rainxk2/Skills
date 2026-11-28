@@ -17,11 +17,6 @@ launched by `RUNNER` or `review-task.mjs` as its own Paseo agent. Never use the 
 sub-agent tools (Codex `spawn_agent`, Claude's Task/Agent tool) for any part of this workflow, and
 never start `loop-run.mjs` from here.
 
-Ponytail is for Implementers only. If this conversation has Ponytail mode active (for example a
-Claude Code session hook announced "PONYTAIL MODE ACTIVE"), it does not apply to you as
-Orchestrator: ignore its rules for this workflow. It reaches Implementers through the
-`workflowSkills.orchestration.ponytail` switch, never through this conversation.
-
 ## Keep the premium lead out of routine verification
 
 The Orchestrator owns task boundaries, dependencies, acceptance criteria, important exceptions,
@@ -59,8 +54,6 @@ For direct invocation, read `workflowSkills.orchestration` in `COMMITTEE_HOME/lo
 `~/.committee/loop.json`. Absent switches mean off. For driver launches, follow the effective skills
 in its prompt. Never use `grill-me`/`grilling` or ask implementation/review questions of the user.
 Record reasonable assumptions. `iHaveAdhd` enables `i-have-adhd` only for lead-facing output.
-`ponytail` enables `--ponytail` on Implementer launches only; never enable it for Finder/Reviewers.
-Do not auto-use it as the lead; honor an explicit named `ponytail-*` request within the no-code role.
 
 ## Before dispatch
 

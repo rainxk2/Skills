@@ -26,10 +26,7 @@ that interview, do not repeat it. Put the agreed decisions in the problem file. 
 ask no further user questions in this or any later Committee or Orchestration stage; record
 assumptions instead. If `iHaveAdhd` is true in the Loop or Committee preference, read and follow
 the installed `i-have-adhd/SKILL.md` for this first Arbiter's user-facing output only. It does
-not add questions. Do not auto-use `ponytail` for the Arbiter, even if an older Committee preference
-still enables it. Honor an explicit user request for a named `ponytail-*` skill within the
-analysis-only Arbiter role, without passing it to C1 or C2. A true `ponytail` in the Loop or Orchestration preference applies only to
-later Implementers, not to the Orchestrator. Ignore any older
+not add questions. Ignore any older
 `workflowSkills.orchestration.grillMe` preference; Orchestrators never use Grill-me.
 Never read `seats.json` or pins to discover preferences. The driver passes the effective skill
 settings to every Orchestrator stage it starts.
@@ -49,10 +46,7 @@ outcome. The other agents in the chain are the ones the stage scripts launch -- 
 `SPAWN`; the Finder, Implementer and Reviewers through the Orchestrator's `RUNNER`. Never use the
 host's built-in sub-agent tools (Codex `spawn_agent`, Claude's Task/Agent tool) for any stage, and
 never start a `--problem`, `--from-plan` or `--from-judgement` driver from a chat unless the user
-asks for a detached chain by name. If this conversation has Ponytail mode active (for example a
-Claude Code session hook announced "PONYTAIL MODE ACTIVE"), ignore its rules for the whole chain:
-you are the Arbiter, and Ponytail reaches Implementers only through the
-`workflowSkills.orchestration.ponytail` switch.
+asks for a detached chain by name.
 
 Resolve `LOOP` (see "What the driver does") and use `<Documents>/Committee/<project>/` as the chain
 directory. Then repeat, counting judgements against the cap (`--max-judgements`, default 3):

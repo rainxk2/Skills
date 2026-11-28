@@ -124,15 +124,6 @@ function configuredRoleProfile(cfg, role, independent) {
   };
 }
 
-function configuredPonytail() {
-  try {
-    const file = path.join(committeeHome(), "loop.json");
-    return JSON.parse(readFileSync(file, "utf8")).workflowSkills?.orchestration?.ponytail === true;
-  } catch {
-    return false;
-  }
-}
-
 // A worktree's identity is captured beside the human-readable `.worktree` marker. The sidecar is
 // intentionally additive: `.worktree` has a documented one-line format, while this JSON record can
 // grow launch and cleanup history without changing the commands that read the old marker.
@@ -452,7 +443,7 @@ const stateOf = (file) => outputState(file, STUB_MARKER);
 // applied unary plus to the next string and delivered the literal text "NaN" where the output path
 // should have been. The role then invented its own filename and the runner waited for a file that
 // was never going to appear. assertPromptSane below is the guard against a repeat.
-function rolePrompt({ role, dir, brief, out, task, worktree, repo, ponytail = false }) {
+function rolePrompt({ role, dir, brief, out, task, worktree, repo }) {
   const parts = ["Use the orchestration-role skill and follow it exactly."];
   parts.push(`Your role: ${role}. Run directory: ${dir}. Task id: ${task}.`);
 
@@ -514,9 +505,6 @@ function rolePrompt({ role, dir, brief, out, task, worktree, repo, ponytail = fa
   // their own — the prompt travels in the bridge payload file now, so the budget is a prompt-size
   // discipline rather than a transport limit. The prose cost more than a third of that budget.
   if (role === "implementer") {
-    parts.push(ponytail
-      ? "Use ponytail while implementing. Ask no user questions."
-      : "Do not use ponytail.");
     parts.push(
       "Work only in your own git worktree. Never edit through an absolute path into another" +
         " checkout, even one your brief names. Commit your change on your branch before you write" +
@@ -524,7 +512,6 @@ function rolePrompt({ role, dir, brief, out, task, worktree, repo, ponytail = fa
         " never edits, so an uncommitted change is one it cannot take.",
     );
   } else if (role === "reviewer") {
-    parts.push(ponytail ? "Use ponytail when you fix. Ask no user questions." : "Do not use ponytail.");
     parts.push("Fix defects only in that worktree; commit each fix before your result file.");
   } else {
     parts.push("This is read-only work: do not edit the repository or any working file.");
@@ -1350,9 +1337,7 @@ async function modeRun(o) {
   const worktreeBranch = o.role === "implementer" && o.worktree ? `${runLabel}-${o.task}` : null;
   const worktree = reviewWorktree;
   const repoPath = o.role === "finder" && o.repo ? path.resolve(o.repo) : null;
-  // A reviewer writes code when it fixes, so it gets Ponytail exactly as an Implementer does.
-  const prompt = rolePrompt({ role: o.role, dir: o.dir, brief, out, task: o.task, worktree, repo: repoPath,
-    ponytail: o.role !== "finder" && (o.ponytail === true || configuredPonytail()) });
+  const prompt = rolePrompt({ role: o.role, dir: o.dir, brief, out, task: o.task, worktree, repo: repoPath });
   // The repository path is required text for a finder: a prompt that lost it sends the role looking
   // in a directory with no source, which reads as "the code is missing" rather than as a bug here.
   const sane = assertPromptSane(prompt, [out, brief, ...(repoPath ? [repoPath] : [])]);
@@ -2172,7 +2157,6 @@ function parseArgs(argv) {
     else if (a === "--timeout") o.timeout = take();
     else if (a === "--worktree") o.worktree = true;
     else if (a === "--independent") o.independent = true;
-    else if (a === "--ponytail") o.ponytail = true;
     else if (a === "--attempt") o.attempt = Number(take());
     else if (a === "--round") o.round = Number(take());
     else if (a === "--status") o.mode = "status";
