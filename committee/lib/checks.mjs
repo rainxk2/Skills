@@ -6,7 +6,8 @@ import path from "node:path";
 
 export const norm = (text) => String(text).replace(/\s+/g, " ").trim();
 export const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
-const read = (file) => readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+// Windows tools often start a file with a byte-order mark; it would hide the first heading.
+const read = (file) => readFileSync(file, "utf8").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
 const isFile = (p) => {
   try {
     return statSync(p).isFile();
@@ -70,7 +71,7 @@ const FIELD = /^\s*[-*]\s*(source|found|ruled out|how|check)\s*:\s*(.*)$/i;
 // Items are `### Title` headings with `- Source:`, `- Found:`, `- Ruled out:`, `- How:` lines.
 // `- Check:` lines are written by the runner, never by a member.
 export function parseHandoff(text) {
-  const lines = String(text).replace(/\r\n/g, "\n").split("\n");
+  const lines = String(text).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").split("\n");
   const head = [];
   const items = [];
   let cur = null;
@@ -213,7 +214,7 @@ export function evidenceList(doc) {
 export const STATUSES = ["converged", "no-real-disagreement", "conditional", "needs-evidence", "failed-procedural", "stopped"];
 
 export function parseVerdict(text) {
-  const src = String(text).replace(/\r\n/g, "\n");
+  const src = String(text).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
   const m = /^---\n([\s\S]*?)\n---\n?/.exec(src);
   const fields = {};
   if (m) {

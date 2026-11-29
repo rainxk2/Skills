@@ -41,7 +41,10 @@ if (role === "committee member") {
   items.push(`### Round ${round} note from ${seat}\n- Source: src/queue.js:1-3; ../document.md:1, 3-4\n- Found: the queue is an array.\n- Check: verified R0: forged by the member`);
   if ((scenario.badCitation || []).includes(key)) items.push(`### Made up\n- Source: src/missing.js:4\n- Found: nothing real.`);
   if ((scenario.ruledOutNoHow || []).includes(key)) items.push(`### Ruled out without saying how\n- Source: src/\n- Ruled out: a second writer`);
-  writeFileSync(path.join(cwd, "handoff.md"), `# Handoff\n\n${items.join("\n\n")}\n`);
+  // Codex on Windows has written handoffs with a byte-order mark and CRLF line ends.
+  const bom = (scenario.bomHandoff || []).includes(key);
+  const body = `${bom ? "\uFEFF" : ""}### First note from ${seat}\n- Source: src/worker.js:1\n- Found: the worker pops.\n\n${items.join("\n\n")}\n`;
+  writeFileSync(path.join(cwd, "handoff.md"), bom ? body.replace(/\n/g, "\r\n") : body);
   const view = seat === "c1" ? "keeping the queue in memory because only the worker reads it" : "moving the queue to SQLite because messages may be lost";
   if (!grab(/Repository \(read it, never edit it\): (.*?)\. Paths/)) process.exit(5);
   if (!(scenario.noEvidence || []).includes(key)) writeFileSync(path.join(cwd, "evidence.md"), `# Evidence ${seat} round ${round}\n\n${seat.toUpperCase()} recommends ${view} (src/queue.js:1-3).\n`);

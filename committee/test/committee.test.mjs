@@ -85,7 +85,7 @@ function start(s, title = "queue") {
 
 test("a full judgement: rounds, handoff checks, evidence run, bonus round, audit", () => {
   const s = sandbox();
-  s.scenario({ crashOnce: ["c1-r1"], badCitation: ["c2-r1"], ruledOutNoHow: ["c2-r1"] });
+  s.scenario({ crashOnce: ["c1-r1"], badCitation: ["c2-r1"], ruledOutNoHow: ["c2-r1"], bomHandoff: ["c2-r1"] });
   const dir = start(s);
   assert.match(dir, /judgement-001$/);
 
@@ -98,6 +98,7 @@ test("a full judgement: rounds, handoff checks, evidence run, bonus round, audit
   const h2 = read(dir, "round-1", "c2", "handoff.md");
   assert.match(h2, /failed R1 \(runner\): cited file not found: src\/missing.js/);
   assert.match(h2, /failed R1 \(runner\): says "ruled out" without a "How:" line/);
+  assert.match(h2, /### First note from c2\n- Source: src\/worker.js:1\n- Found: the worker pops.\n- Check: verified R1/, "a first heading after a byte-order mark is still checked");
 
   const calls1 = s.calls();
   const members = calls1.filter((c) => c.role === "committee member");
@@ -264,7 +265,7 @@ test("checker and auditor quotes that are not in the files do not count", () => 
   s.scenario({ checkerFakeQuotes: true, auditorFakeQuotes: true });
   const dir = start(s);
   const r = s.run("round", "--dir", dir, "--round", "1");
-  assert.deepEqual(r.failures, { c1: 1, c2: 1 });
+  assert.deepEqual(r.failures, { c1: 2, c2: 2 });
   assert.match(read(dir, "round-1", "c1", "handoff.md"), /failed R1: the checker's quotes were not found/);
   write(path.join(dir, "verdict.md"), "---\nstatus: converged\nrounds: 1 of 5\ndecided-by: agreement. Both agree.\n---\n\n## Claims\n\n1. The worker pops (src/worker.js).\n");
   const fin = s.run("finish", "--dir", dir);
