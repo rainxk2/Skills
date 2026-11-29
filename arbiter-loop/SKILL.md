@@ -2,7 +2,7 @@
 name: arbiter-loop
 description: >-
   Run a problem through a regular Committee judgement, then build what it agreed with
-  Orchestration, unattended. A new judgement opens only when the Orchestration lead writes down a
+  Orchestration, unattended. A new judgement opens only when the Orchestration run writes down a
   question the Committee must judge, up to the user's limit of judgements.
 user-invocable: true
 ---
@@ -11,8 +11,8 @@ user-invocable: true
 
 Run `/arbiter-loop <problem>` in Claude or `$arbiter-loop <problem>` in Codex. This conversation is
 the **Arbiter** of every judgement in the Loop, exactly as in the committee skill, and stays the
-Arbiter to the end. Each Orchestration run is led by a fresh agent the runner starts; you never lead
-one and never read code.
+Arbiter to the end. You also lead each Orchestration run in the Loop yourself, as the orchestration
+skill says, on the model you are running on. The Loop has no model setting of its own.
 
 The runner is `loop.mjs` in this skill's folder. Call it as `node <this skill's folder>/loop.mjs`.
 Like the other runners it ends each answer with a `next:` line. Do what `next:` says.
@@ -56,11 +56,13 @@ node <skill>/loop.mjs next --dir <loop folder>
 
 - It reads the verdict. A `failed-procedural` or `stopped` verdict, or a plan with nothing to
   build, ends the Loop.
-- Otherwise it starts an Orchestration run for the agreed items, led by a fresh agent, and returns
-  when the run has finished. This can take hours; let it run. There is no time limit.
-- If the lead wrote down a question for the Committee, `next` opens the next judgement. Judge it
-  the same way, from the question and the facts the lead gave, without asking the user anything.
-  Then run `next` again.
+- Otherwise it creates an Orchestration run for the agreed items, with `request.md` written, and
+  tells you to lead it. Lead it as the orchestration skill says from its section 2, without asking
+  the user anything, until `finish` writes `outcome.md`. There is no time limit. Then run `next`
+  again.
+- If you wrote down a question for the Committee while leading the run, `next` opens the next
+  judgement. Judge it the same way, from the question and the facts you wrote down, without asking
+  the user anything. Then run `next` again.
 - The Loop ends when a run finishes with no question, or when it has used the user's number of
   judgements. A question past that limit goes to the user.
 

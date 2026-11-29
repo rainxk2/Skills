@@ -41,7 +41,6 @@
     "runsDir": null
   },
   "loop": {
-    "lead": "opus",
     "maxJudgements": 3,
     "loopsDir": null
   }

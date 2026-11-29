@@ -14,20 +14,20 @@ the committee: `node committee/install.mjs`.
    numbered items, each `agreed:` or `waiting:` on the user, each resting on numbered claims.
 3. **Hand on.** `loop.mjs next` builds only the agreed items whose claims all passed the audit
    (after the Arbiter's one fix). Waiting items and items the audit held go to `waiting.md`.
-   A fresh Orchestration lead (the `loop.lead` model) builds the rest as reviewed PRs. If the
-   Committee's evidence test built code on a kept branch, the lead may reuse it or start fresh.
+   The Arbiter leads an Orchestration run that builds the rest as reviewed PRs. If the Committee's
+   evidence test built code on a kept branch, it may reuse it or start fresh.
 4. **Repeat only on a question.** If a task escalates on a question the Committee can judge, the
-   lead writes it to `pass-N/question.md` and the Loop opens the next judgement on it. Without a
+   Arbiter writes it to `pass-N/question.md` and the Loop opens the next judgement on it. Without a
    question the Loop ends. It never holds more than `loop.maxJudgements` judgements; a question past
    that goes to `waiting.md`.
 
 ## Config
 
-The `loop` section of `~/.committee/config.json`, set in the Arbiter panel's Loop tab:
+The `loop` section of `~/.committee/config.json`. The Loop starts in the chat like the Committee
+and uses that chat's model to lead the Orchestration runs, so it has no model setting.
 
 | Key             | Default            | What it does                                                         |
 | --------------- | ------------------ | -------------------------------------------------------------------- |
-| `lead`          |                    | The model that leads each Orchestration run. Picks from `models`.    |
 | `maxJudgements` | `3`                | Most judgements one Loop may hold, 1 to 10.                           |
 | `loopsDir`      | `~/Documents/Loop` | Where Loop folders are written. `ARBITER_LOOPS` also sets it.         |
 
@@ -39,7 +39,7 @@ There are no time limits. Orchestration's own agents keep the limits in the Orch
 Loop/<repo>/loop-NNN/
   loop.json        each judgement, what it built, the Orchestration run and its outcome
   waiting.md       what the Loop did not build and why: it needs the user
-  pass-N/question.md   the lead's question for the next judgement, when there is one
+  pass-N/question.md   the Orchestration run's question for the next judgement, when there is one
 ```
 
 Judgements and Orchestration runs stay in their own folders (`Committee/`, `Orchestration/`).
