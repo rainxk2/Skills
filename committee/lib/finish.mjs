@@ -199,7 +199,9 @@ export async function audit({ dir, run, cfg, body, env }) {
         (a) => Object.keys(WORD).includes(a.supported),
       );
       if (!answer) return { n: c.n, word: "Not checked", reason: "the auditor gave no answer" };
-      const real = (answer.quotes || []).filter((q) => quoteIsReal(q, found.map((p) => p.ex.raw)));
+      // The excerpts show line numbers; an auditor that copies them along still quoted the line.
+      const unnumber = (q) => String(q || "").replace(/^[ \t]*\d+ {2}/gm, "");
+      const real = (answer.quotes || []).filter((q) => quoteIsReal(unnumber(q), found.map((p) => p.ex.raw)));
       if (!real.length) return { n: c.n, word: "Unconfirmed", reason: "the auditor's quotes were not found in the cited evidence, so its answer does not count" };
       const extra = missing.length ? ` (cited but not found: ${missing.join(", ")})` : "";
       return { n: c.n, word: WORD[answer.supported], reason: `${answer.reason || ""}${extra}` };

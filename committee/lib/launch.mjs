@@ -9,6 +9,12 @@ import path from "node:path";
 import { expandHome } from "./config.mjs";
 
 const live = new Set();
+let tracker = null;
+
+// The runner records every agent it starts in run.json, so `stop` from another shell can kill them.
+export function trackStarts(fn) {
+  tracker = fn;
+}
 
 // Kills every agent this process started. Called on Ctrl-C and by `stop`.
 export function killAll() {
@@ -116,6 +122,7 @@ function startProcess(cmd, args, { cwd, env, stdin, logFile }) {
   child.stdin.on("error", () => {});
   child.stdin.end(stdin || "");
   live.add(child);
+  if (tracker && child.pid) tracker(child.pid);
   return { child, log };
 }
 
@@ -144,7 +151,6 @@ function waitExit(child, log, timeoutMs) {
 function runCli(spec, opts) {
   const args = cliArgs(spec, opts);
   const { child, log } = startProcess(binary(spec.family, opts.env), args, { cwd: opts.cwd, env: agentEnv(spec, opts.env), stdin: opts.prompt, logFile: opts.logFile });
-  if (opts.onStart) opts.onStart({ pid: child.pid });
   return waitExit(child, log, opts.timeoutMs);
 }
 
@@ -161,7 +167,6 @@ async function runPaseo(spec, opts) {
   const { child, log } = startProcess(binary("paseo", opts.env), args, { cwd: opts.cwd, env: agentEnv(spec, opts.env), logFile: opts.logFile });
   let out = "";
   child.stdout.on("data", (d) => (out += d));
-  if (opts.onStart) opts.onStart({ pid: child.pid });
   const ended = await waitExit(child, log, opts.timeoutMs + 60000);
   rmSync(promptFile, { force: true });
   const id = (/"agentId"\s*:\s*"([^"]+)"/.exec(out) || [])[1];
@@ -173,7 +178,7 @@ async function runPaseo(spec, opts) {
   return /"status"\s*:\s*"timeout"/.test(out) ? { status: "timeout" } : ended;
 }
 
-// opts: { launcher, role, name, title, label, cwd, prompt, profile, addDirs, timeoutMs, env, onStart }
+// opts: { launcher, name, title, label, cwd, prompt, profile, addDirs, timeoutMs, env }
 // Returns { status: "exited" | "timeout" | "error", code?, detail?, logFile }.
 export async function runAgent(spec, opts) {
   const env = opts.env || process.env;

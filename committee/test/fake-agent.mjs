@@ -83,7 +83,8 @@ if (role === "evidence interpreter") {
 if (role === "verdict auditor") {
   const excerpts = readFileSync(grab(/Cited evidence, with line numbers: (.*)$/m), "utf8");
   const line = excerpts.split("\n").find((l) => /^\s*\d+ {2}\S/.test(l)) || "";
-  const quote = scenario.auditorFakeQuotes ? "words that appear nowhere" : line.replace(/^\s*\d+ {2}/, "");
+  // The second quote keeps the excerpt's line number, as a real auditor once did.
+  const quote = scenario.auditorFakeQuotes ? "words that appear nowhere" : scenario.auditorNumbered ? line : line.replace(/^\s*\d+ {2}/, "");
   writeFileSync(answerPath, JSON.stringify({ supported: "yes", reason: "the excerpt says so", quotes: [quote] }));
   process.exit(0);
 }

@@ -16,9 +16,9 @@ import { fileURLToPath } from "node:url";
 import { checkCitations, checkQuotes, checkVerdict, evidenceList, norm, parseHandoff, parseVerdict, positionQuotes, quoteIsReal, readIfExists, renderHandoff, renderVerdict, resolveFile, sha256 } from "./lib/checks.mjs";
 import { FAMILIES, judgementsRoot, loadConfig, parseDuration, seatFingerprint } from "./lib/config.mjs";
 import { audit, evidenceRun } from "./lib/finish.mjs";
-import { killAll, killTree, runAgent } from "./lib/launch.mjs";
+import { killAll, killTree, runAgent, trackStarts } from "./lib/launch.mjs";
 import { checkerPrompt, memberPrompt } from "./lib/prompts.mjs";
-import { acquire, createJudgementDir, deleteRun, evidencePath, handoffPath, lastCompleteRound, loadRun, pad, release, roundDir, roundState, saveRun, seatDir } from "./lib/state.mjs";
+import { acquire, alive, createJudgementDir, deleteRun, evidencePath, handoffPath, lastCompleteRound, loadRun, pad, release, roundDir, roundState, saveRun, seatDir } from "./lib/state.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const MEMBER_RULES = path.join(path.dirname(SELF), "member.md");
@@ -67,6 +67,22 @@ function judgement() {
   return { dir, run };
 }
 
+// Record every agent pid in run.json as it starts. Reads the file first so a `stop` written by
+// another process is never overwritten.
+function track(dir, run) {
+  trackStarts((pid) => {
+    const disk = loadRun(dir);
+    if (disk?.stopped) run.stopped = true;
+    run.agents = [...(run.agents || []), pid];
+    saveRun(dir, run);
+  });
+}
+
+const stopped = (dir, run) => {
+  if (loadRun(dir)?.stopped) run.stopped = true;
+  return Boolean(run.stopped);
+};
+
 function repoChanges(repo) {
   const r = spawnSync("git", ["-C", repo, "status", "--porcelain"], { encoding: "utf8" });
   return r.status === 0 ? r.stdout.trim() : null;
@@ -113,7 +129,10 @@ function checkDocument(dir, run, n, bonus) {
   }
   for (const [p, hash] of Object.entries(run.evidence)) {
     const full = resolveFile(p, ctx);
-    if (!full || sha256(full) !== hash) return { stop: true, msg: `evidence file ${p} changed or vanished after round 1, so the rounds would no longer examine the same material` };
+    if (!full || sha256(full) !== hash) {
+      run.failed = `evidence file ${p} changed or vanished after round 1`;
+      return { stop: true, msg: `${run.failed}, so the rounds would no longer examine the same material` };
+    }
     if (!doc.includes(p)) return { stop: false, msg: `document.md must repeat the round 1 evidence list; it is missing ${p}` };
   }
   const q = positionQuotes(doc);
@@ -164,18 +183,11 @@ async function runMember(ctx, seat) {
       addDirs: [run.repo, dir],
       prompt,
       timeoutMs,
-      onStart: ({ pid }) => {
-        run.agents = [...(run.agents || []), pid];
-        saveRun(dir, run);
-      },
     });
     if (done()) break;
     s.log = res.logFile;
     // `stop` marks run.json on disk; never restart a member it killed.
-    if (loadRun(dir)?.stopped) {
-      run.stopped = true;
-      return (s.state = "stopped");
-    }
+    if (stopped(dir, run)) return (s.state = "stopped");
     if (res.status === "timeout") return (s.state = "timeout");
     if (res.status === "error" && /not found|not supported/.test(res.detail || "")) {
       s.detail = res.detail;
@@ -214,7 +226,7 @@ async function checkHandoff(ctx, seat) {
   if (fresh.length) {
     const answerPath = path.join(seatDir(dir, n, seat), "check.json");
     let reply = null;
-    for (let attempt = 0; attempt < 2 && !reply; attempt += 1) {
+    for (let attempt = 0; attempt < 2 && !reply && !stopped(dir, run); attempt += 1) {
       rmSync(answerPath, { force: true });
       await runAgent(cfg.checkers[cfg.seats[seat].family], {
         launcher: cfg.launcher,
@@ -276,6 +288,7 @@ async function cmdRound() {
   }
   const locked = acquire(dir, run, `round ${n}`);
   if (locked) return answer(false, [`Round ${n} did not start: ${locked}.`], "wait for it to finish; do not start a second one.");
+  track(dir, run);
   const before = repoChanges(run.repo);
   const st = roundState(run, n);
   const ctx = { dir, run, cfg, n, bonus, st, timeoutMs: parseDuration(opt("timeout") || cfg.memberTimeout) };
@@ -295,6 +308,7 @@ async function cmdRound() {
     }
     const checks = {};
     await Promise.all(SEATS.map(async (seat) => (checks[seat] = await checkHandoff(ctx, seat))));
+    if (stopped(dir, run)) return answer(false, [`Round ${n} was stopped.`], `write verdict.md with status stopped and a reason: line, then run: ${cmdLine("finish", dir)}`);
     st.failures = { c1: checks.c1.failed, c2: checks.c2.failed };
     st.checked = true;
     const after = repoChanges(run.repo);
@@ -340,6 +354,7 @@ async function cmdFinish() {
   const status = parsed.fields.status;
   const locked = acquire(dir, run, "finish");
   if (locked) return answer(false, [`finish did not start: ${locked}.`], "wait for it to finish.");
+  track(dir, run);
   try {
     if (status === "needs-evidence") {
       const result = await evidenceRun({ dir, run, cfg, fields: parsed.fields });
@@ -368,7 +383,8 @@ async function cmdFinish() {
     writeFileSync(verdictPath, renderVerdict({ fields, body }));
     if (["failed-procedural", "stopped"].includes(status)) release(dir, run);
     else deleteRun(dir);
-    return answer(true, lines, `tell the user the result: ${verdictPath}. Mention any audit line that is not "Supported".`, { status });
+    const audited = !["failed-procedural", "stopped"].includes(status);
+    return answer(true, lines, `tell the user the result: ${verdictPath}.${audited ? ' Mention any audit line that is not "Supported".' : ""}`, { status });
   } finally {
     if (existsSync(path.join(dir, "run.json"))) release(dir, run);
   }
@@ -384,20 +400,33 @@ function cmdStatus() {
   if (run.evidenceRun) lines.push(`Evidence run: ${run.evidenceRun.state}${run.evidenceRun.result ? `, result ${run.evidenceRun.result}` : ""}.`);
   if (run.lock) lines.push(`Running now: ${run.lock.command}.`);
   const n = lastCompleteRound(run);
+  if (run.failed || run.stopped) {
+    lines.push(`It cannot continue: ${run.failed || "it was stopped"}.`);
+    return answer(true, lines, `write verdict.md with status ${run.stopped ? "stopped" : "failed-procedural"} and a reason: line, then run: ${cmdLine("finish", dir)}`);
+  }
   return answer(true, lines, run.lock ? "wait for the running command." : `continue with round ${n + 1}, or write verdict.md and run finish.`);
 }
 
 function cmdStop() {
   const { dir, run } = judgement();
   if (!dir) return;
-  // Mark first, then stop the runner, then its agents, so nothing is restarted in between.
+  // Mark first, so the runner restarts nothing, then kill its agents. The runner then sees the mark
+  // and answers its own caller with a next: line; it is killed only if it has not exited in 15 s.
   const { lock, agents = [] } = run;
   run.stopped = true;
-  delete run.lock;
   run.agents = [];
   saveRun(dir, run);
-  if (lock && lock.pid !== process.pid) killTree(lock.pid);
   for (const pid of agents) killTree(pid);
+  if (lock && lock.pid !== process.pid) {
+    const until = Date.now() + 15000;
+    while (alive(lock.pid) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    if (alive(lock.pid)) killTree(lock.pid);
+    const after = loadRun(dir) || run;
+    after.stopped = true;
+    delete after.lock;
+    after.agents = [];
+    saveRun(dir, after);
+  }
   return answer(true, ["Every agent of this judgement was stopped."], `write verdict.md with status stopped and a reason: line, then run: ${cmdLine("finish", dir)}`);
 }
 

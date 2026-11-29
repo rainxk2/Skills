@@ -51,7 +51,7 @@ export function testerPrompt({ worktree, testPath, commandPath }) {
     `- Your working folder is a throwaway git worktree of the repository: ${worktree}. You may change files here; it is deleted afterwards.`,
     "",
     "Do not decide what the result means, and do not run the final test yourself: the runner runs your command and records its raw output.",
-    `Write to ${commandPath} one line: the shell command to run from the worktree's root folder.`,
+    `Write to ${commandPath} one line: the shell command to run from the worktree's root folder. The runner runs it with ${process.platform === "win32" ? "cmd.exe" : "sh"}, so keep quoting simple: put any code in a script file in the worktree and run that file, rather than passing code inline.`,
     `If the test cannot be done without building new code (more than a short script or a small test file), write instead one line: "needs-build: <one-line reason>".`,
   ]);
 }

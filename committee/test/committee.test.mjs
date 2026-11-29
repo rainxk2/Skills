@@ -221,6 +221,7 @@ test("changed evidence stops the judgement; the round limit holds", () => {
   write(path.join(dir2, "round-2", "document.md"), positions(C1, C2));
   const r = s.run("round", "--dir", dir2, "--round", "2");
   assert.match(r.lines[0], /changed or vanished after round 1/);
+  assert.match(s.run("status", "--dir", dir2).next, /failed-procedural/, "a changed-evidence refusal ends the judgement");
 });
 
 test("a dropped evidence path, a skipped round and a stop are refused cleanly", () => {
@@ -240,11 +241,14 @@ test("stop during a round kills the members and restarts none", async () => {
   const s = sandbox();
   s.scenario({ slow: ["c1-r1", "c2-r1"] });
   const dir = start(s);
-  const round = spawn(process.execPath, [runner, "round", "--dir", dir, "--round", "1"], { env: s.env, stdio: "ignore" });
+  const round = spawn(process.execPath, [runner, "round", "--dir", dir, "--round", "1"], { env: s.env, stdio: ["ignore", "pipe", "ignore"] });
+  let out = "";
+  round.stdout.on("data", (d) => (out += d));
   const ended = new Promise((resolve) => round.on("close", resolve));
   await new Promise((r) => setTimeout(r, 1500));
   assert.equal(s.run("stop", "--dir", dir).ok, true);
   await ended;
+  assert.match(out, /Round 1 was stopped\.\nnext: write verdict.md with status stopped/, "the stopped round still answers its caller");
   await new Promise((r) => setTimeout(r, 3500));
   assert.equal(s.calls().filter((c) => c.role === "committee member").length, 2, "no member was restarted after stop");
   assert.ok(!existsSync(path.join(dir, "round-1", "c1", "evidence.md")), "the killed member never finished");
@@ -272,6 +276,17 @@ test("checker and auditor quotes that are not in the files do not count", () => 
   const fin = s.run("finish", "--dir", dir);
   assert.match(read(dir, "verdict.md"), /1\. Unconfirmed/);
   assert.equal(fin.ok, true);
+});
+
+test("an auditor quote that keeps the line number still counts", () => {
+  const s = sandbox();
+  s.scenario({ auditorNumbered: true });
+  const dir = start(s);
+  assert.equal(s.run("round", "--dir", dir, "--round", "1").ok, true);
+  write(path.join(dir, "verdict.md"), "---\nstatus: converged\nrounds: 1 of 5\ndecided-by: agreement. Both agree.\n---\n\n## Claims\n\n1. The worker pops (src/worker.js:1-2).\n");
+  const fin = s.run("finish", "--dir", dir);
+  assert.equal(fin.ok, true, fin.lines.join("\n"));
+  assert.match(read(dir, "verdict.md"), /1\. Supported/);
 });
 
 test("a needs-build test ends as a reason to write conditional", () => {
