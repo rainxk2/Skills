@@ -114,6 +114,12 @@ export function loadConfig(env = process.env) {
     config[key] = pick(config[key], key);
     roles.push([config[key], key, named]);
   }
+  // The Watcher is optional: without one nothing is checked for hangs, but the Arbiter is still watched.
+  if (config.watcher !== null && config.watcher !== undefined && config.watcher !== "") {
+    const watcherNamed = typeof config.watcher === "string";
+    config.watcher = pick(config.watcher, "watcher");
+    roles.push([config.watcher, "watcher", watcherNamed]);
+  } else config.watcher = null;
   const testerNamed = typeof config.tester === "string";
   config.tester = pick(config.tester, "tester");
   roles.push([config.tester, "tester", testerNamed]);

@@ -309,7 +309,10 @@ async function runOnce(spec, opts) {
   mkdirSync(logDir, { recursive: true });
   const logFile = path.join(logDir, `${opts.name}.log`);
   const onStart = (pid) => registerAgent(opts.registry, { name: opts.name, title: opts.title, model: spec.model, pid, log: logFile });
-  const full = { addDirs: [], profile: "analyst", ...opts, env, logDir, logFile, onStart };
+  // exposeName: the agent is told its own registry entry, so its heartbeat lets the Watcher
+  // restart it through this runner (the Loop's Orchestrator).
+  const agentEnvVars = opts.exposeName && opts.registry ? { ...env, COMMITTEE_AGENT_REGISTRY: opts.registry, COMMITTEE_AGENT_NAME: opts.name } : env;
+  const full = { addDirs: [], profile: "analyst", ...opts, env: agentEnvVars, logDir, logFile, onStart };
   try {
     const result = opts.launcher === "paseo" ? await runPaseo(spec, full) : await runCli(spec, full);
     return { ...result, logFile };
