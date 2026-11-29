@@ -60,6 +60,7 @@ export function loadConfig(env = process.env) {
     memberTimeout: "45m",
     testTimeout: "10m",
     judgementsDir: null,
+    browserProfile: "Committee",
     ...raw,
   };
   const errors = [];
@@ -89,6 +90,7 @@ export function loadConfig(env = process.env) {
   if (!LAUNCHERS.includes(config.launcher)) errors.push(`launcher must be one of ${LAUNCHERS.join(", ")}`);
   if (!Number.isInteger(config.maxRounds) || config.maxRounds < 3 || config.maxRounds > 10) errors.push("maxRounds must be a whole number from 3 to 10");
   if (typeof config.assumeGrowth !== "boolean") errors.push("assumeGrowth must be true or false");
+  if (typeof config.browserProfile !== "string" || !config.browserProfile.trim()) errors.push("browserProfile must be the name of the ego lite Profile research members browse in");
   for (const key of ["memberTimeout", "testTimeout"]) {
     try {
       parseDuration(config[key]);

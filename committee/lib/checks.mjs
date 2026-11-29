@@ -113,13 +113,21 @@ export function renderHandoff({ head, items }) {
 }
 
 // The free check: every item cites something real, and "ruled out" says how.
+// In research mode (ctx.research) two more rules hold: a web page counts only with its saved copy
+// cited beside it, and an experiment output must be one the runner recorded, unchanged since.
 export function checkCitations(item, ctx) {
   if (!item.sources.length) return "no source cited";
   if (item.ruledOut && !item.how) return 'says "ruled out" without a "How:" line';
+  let url = false;
+  let saved = false;
   for (const raw of item.sources) {
     // A note in parentheses after the path ("src/ (searched for push)") is not part of it.
     const src = raw.replace(/^`|`$/g, "").replace(/\s*\([^()]*\)\s*$/, "").replace(/^`|`$/g, "");
-    if (/^https?:\/\//i.test(src) || /^cmd\s*:/i.test(src)) continue;
+    if (/^https?:\/\//i.test(src)) {
+      url = true;
+      continue;
+    }
+    if (/^cmd\s*:/i.test(src)) continue;
     const { file, start, ranges } = splitLines(src);
     // A folder is a fair source for a search ("searched src/ for X"), but it has no lines.
     if (!start && resolveDir(file, ctx)) continue;
@@ -129,8 +137,37 @@ export function checkCitations(item, ctx) {
       const n = lineCount(full);
       for (const [a, b] of ranges) if (a < 1 || b < a || b > n) return `cited lines ${a}-${b} are outside ${path.basename(full)} (${n} lines)`;
     }
+    saved = true;
+    if (ctx.research) {
+      const problem = checkRunFile(full, ctx);
+      if (problem) return problem;
+    }
   }
+  if (ctx.research && url && !saved) return "a web page is cited without its saved copy: save the page in the work folder and cite that file too";
   return null;
+}
+
+// An output under work/<seat>/runs/ is trusted only if runs.jsonl (written by `exp`) lists it with
+// the same fingerprint, so an output a member typed or edited is caught.
+export function checkRunFile(full, { dir, ledger }) {
+  const rel = path.relative(dir, full).split(path.sep).join("/");
+  if (!/^work\/[^/]+\/runs\//.test(rel)) return null;
+  const entry = (ledger || []).find((e) => e.file === rel);
+  if (!entry) return `${rel} was not recorded by the runner: run experiments through "committee.mjs exp"`;
+  if (entry.sha256 !== sha256(full)) return `${rel} changed after the runner recorded it`;
+  return null;
+}
+
+export function readLedger(file) {
+  const text = readIfExists(file);
+  if (!text) return [];
+  return text.split("\n").filter(Boolean).flatMap((line) => {
+    try {
+      return [JSON.parse(line)];
+    } catch {
+      return [];
+    }
+  });
 }
 
 // ---- Quotes ----------------------------------------------------------------------------------
@@ -233,8 +270,13 @@ export function renderVerdict({ fields, body }) {
   return `---\n${lines.join("\n")}\n---\n${body.replace(/^\n*/, "\n")}`;
 }
 
+// The sections a research report must have, in the order a reader wants them.
+export const RESEARCH_SECTIONS = ["Recommendation", "Methodologies tested", "Performance"];
+
 // Missing or wrong fields, in plain language. `afterEvidence` forbids a second evidence cycle.
-export function checkVerdict(parsed, { afterEvidence = false } = {}) {
+// `research` asks for the report's sections and forbids needs-evidence: research members run their
+// own experiments, so a test belongs in another round.
+export function checkVerdict(parsed, { afterEvidence = false, research = false } = {}) {
   const f = parsed.fields;
   const problems = [];
   if (!parsed.hasFrontmatter) return ["verdict.md must start with a --- block of fields (status, rounds, decided-by)"];
@@ -245,7 +287,13 @@ export function checkVerdict(parsed, { afterEvidence = false } = {}) {
   }
   if (!f.rounds) problems.push('rounds: is missing (for example "rounds: 3 of 5")');
   if (!f["decided-by"]) problems.push("decided-by: is missing");
-  if (f.status === "needs-evidence") {
+  if (research) {
+    if (f.status === "needs-evidence") problems.push("research mode has no evidence run: the members run experiments themselves, so ask for the test in another round, or use status conditional");
+    for (const name of RESEARCH_SECTIONS) {
+      if (!new RegExp(`^##\\s+${name}\\b`, "im").test(parsed.body)) problems.push(`a research report needs a "## ${name}" section`);
+    }
+  }
+  if (f.status === "needs-evidence" && !research) {
     if (afterEvidence) problems.push("this judgement already had its one evidence run: rule by the meaning decided in advance (evidence-run/test.md), or use status conditional");
     for (const key of ["test", "if-true", "if-false", "size", "size-reason"]) if (!f[key]) problems.push(`needs-evidence requires ${key}:`);
     if (f.size && !["small", "needs-build"].includes(f.size)) problems.push('size must be "small" or "needs-build"');

@@ -78,13 +78,17 @@ function rulePath(dir) {
 }
 
 // Permission profiles. "analyst" reads anything and writes only its own working folder; "tester"
-// works inside a throwaway git worktree and may run commands there.
+// works inside a throwaway git worktree and may run commands there; "researcher" (research-mode
+// members) runs unattended with a shell, the web and its skills, and may install software.
 function cliArgs(spec, { profile, cwd, addDirs }) {
   if (spec.family === "claude") {
     const args = ["-p", "--model", spec.model, "--no-session-persistence"];
     if (spec.effort) args.push("--effort", spec.effort);
     if (profile === "tester") {
       args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash", "PowerShell");
+    } else if (profile === "researcher") {
+      // Skill lets it use the ego-browser skill; nobody is there to answer a permission prompt.
+      args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash", "PowerShell", "WebFetch", "WebSearch", "Skill");
     } else {
       args.push(
         "--permission-mode", "dontAsk",
@@ -95,7 +99,10 @@ function cliArgs(spec, { profile, cwd, addDirs }) {
     for (const d of addDirs) args.push("--add-dir", d);
     return [...args, ...(spec.args || [])];
   }
-  const args = ["exec", "--skip-git-repo-check", "-m", spec.model, "-s", "workspace-write", "-C", cwd];
+  // A researcher needs the network and may install software system-wide, which the
+  // workspace-write sandbox blocks.
+  const sandbox = profile === "researcher" ? "danger-full-access" : "workspace-write";
+  const args = ["exec", "--skip-git-repo-check", "-m", spec.model, "-s", sandbox, "-C", cwd];
   if (spec.effort) args.push("-c", `model_reasoning_effort=${spec.effort}`);
   // "fast" is the tier name every Codex version accepts (newer ones send it as "priority"). The
   // feature switch is on by default, but a user config can turn it off, which would drop the tier.

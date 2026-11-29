@@ -2,23 +2,24 @@
 // The Committee runner. The Arbiter (the chat where /committee was typed) calls it; it starts every
 // other agent, runs the checks that need no model, and ends each answer with one `next:` line.
 //
-//   node committee.mjs new    --repo <path> --arbiter claude|codex [--title <text>]
+//   node committee.mjs new    --repo <path> --arbiter claude|codex [--title <text>] [--mode research]
 //   node committee.mjs round  --dir <judgement folder> [--round N] [--timeout 90m]
 //   node committee.mjs finish --dir <judgement folder>
 //   node committee.mjs status --dir <judgement folder>
 //   node committee.mjs stop   --dir <judgement folder>
+//   node committee.mjs exp    --dir <judgement folder> --seat c1|c2 --name <slug> -- <command>
 //
-// Add --json to any command for a machine-readable answer.
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+// Add --json to any command (before a --) for a machine-readable answer.
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkCitations, checkQuotes, checkVerdict, evidenceList, norm, parseHandoff, parseVerdict, positionQuotes, quoteIsReal, readIfExists, renderHandoff, renderVerdict, resolveFile, sha256 } from "./lib/checks.mjs";
+import { checkCitations, checkQuotes, checkVerdict, evidenceList, norm, parseHandoff, parseVerdict, positionQuotes, quoteIsReal, readIfExists, readLedger, renderHandoff, renderVerdict, resolveFile, sha256 } from "./lib/checks.mjs";
 import { FAMILIES, judgementsRoot, loadConfig, parseDuration, seatFingerprint } from "./lib/config.mjs";
 import { audit, evidenceRun } from "./lib/finish.mjs";
 import { killAll, killTree, runAgent, trackStarts } from "./lib/launch.mjs";
 import { checkerPrompt, memberPrompt } from "./lib/prompts.mjs";
-import { acquire, alive, createJudgementDir, deleteRun, evidencePath, handoffPath, lastCompleteRound, loadRun, pad, release, roundDir, roundState, saveRun, seatDir } from "./lib/state.mjs";
+import { acquire, alive, createJudgementDir, deleteRun, evidencePath, handoffPath, lastCompleteRound, ledgerPath, loadRun, pad, release, roundDir, roundState, saveRun, seatDir, workDir } from "./lib/state.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const MEMBER_RULES = path.join(path.dirname(SELF), "member.md");
@@ -26,7 +27,11 @@ const SEATS = ["c1", "c2"];
 const RESTARTS = 3;
 const RETRIES = 3;
 
-const argv = process.argv.slice(2);
+// Everything after a lone `--` is the experiment command of `exp`, never the runner's own options.
+const all = process.argv.slice(2);
+const cut = all.indexOf("--");
+const argv = cut >= 0 ? all.slice(0, cut) : all;
+const rest = cut >= 0 ? all.slice(cut + 1) : [];
 const command = argv[0];
 const opt = (name) => {
   const i = argv.indexOf(`--${name}`);
@@ -34,6 +39,9 @@ const opt = (name) => {
 };
 const asJson = argv.includes("--json");
 const cmdLine = (sub, dir, extra = "") => `node "${SELF}" ${sub} --dir "${dir}"${extra}`;
+const isResearch = (run) => run.mode === "research";
+const metricsPath = (dir) => path.join(dir, "metrics.md");
+const installedPath = (dir) => path.join(dir, "installed.md");
 
 // Every answer is a few plain lines and a `next:` line the Arbiter acts on.
 function answer(ok, lines, next, data = {}) {
@@ -93,13 +101,28 @@ function repoChanges(repo) {
 function cmdNew() {
   const cfg = config();
   if (!cfg) return;
-  const repo = opt("repo") && path.resolve(opt("repo"));
+  const mode = opt("mode") || "decision";
+  if (!["decision", "research"].includes(mode)) return answer(false, ["--mode must be decision or research."], "run new again with --mode research, or leave --mode out for a decision.");
+  // A research question may not be about any repository: the folder defaults to where it was started.
+  const repo = path.resolve(opt("repo") || (mode === "research" ? process.cwd() : ""));
   const arbiter = opt("arbiter");
-  if (!repo || !existsSync(repo) || !statSync(repo).isDirectory()) return answer(false, [`No folder at ${repo || "(none given)"}.`], "pass --repo with the folder the problem is about.");
+  if ((!opt("repo") && mode !== "research") || !existsSync(repo) || !statSync(repo).isDirectory()) return answer(false, [`No folder at ${opt("repo") || "(none given)"}.`], "pass --repo with the folder the problem is about.");
   if (!FAMILIES.includes(arbiter)) return answer(false, ["--arbiter must be claude or codex: the family of the model you are."], "run new again with --arbiter claude or --arbiter codex.");
   const { n, dir } = createJudgementDir(path.join(judgementsRoot(cfg), path.basename(repo)));
   mkdirSync(roundDir(dir, 1));
-  const run = { version: 1, judgement: n, repo, title: opt("title") || "", arbiter, maxRounds: cfg.maxRounds, assumeGrowth: cfg.assumeGrowth, seats: seatFingerprint(cfg), evidence: {}, rounds: {}, quoteFailures: {}, verdictFailures: 0, evidenceRun: null, created: new Date().toISOString() };
+  const run = { version: 1, judgement: n, repo, title: opt("title") || "", arbiter, mode, maxRounds: cfg.maxRounds, assumeGrowth: cfg.assumeGrowth, seats: seatFingerprint(cfg), evidence: {}, rounds: {}, quoteFailures: {}, verdictFailures: 0, evidenceRun: null, created: new Date().toISOString() };
+  if (mode === "research") {
+    // The report is copied here at the end: the folder the user started the Committee from.
+    run.out = path.resolve(opt("out") || process.cwd());
+    for (const seat of SEATS) mkdirSync(path.join(workDir(dir, seat), "sources"), { recursive: true });
+    saveRun(dir, run);
+    return answer(
+      true,
+      [`Research judgement ${n} created: ${dir}`, `Round limit: ${cfg.maxRounds}.`, `The report will be copied to ${run.out} when it finishes.`],
+      `write ${path.join(roundDir(dir, 1), "document.md")}: the question, the user's answers, and what round 1 must do (research the topic, list the methodologies worth testing, propose metrics and a format for comparing them). An "## Evidence" list is optional. Then run: ${cmdLine("round", dir, " --round 1")}`,
+      { dir, judgement: n, maxRounds: cfg.maxRounds, mode, out: run.out },
+    );
+  }
   saveRun(dir, run);
   const growth = cfg.assumeGrowth
     ? "on: in a dispute about how to build something, the option that stays open to change wins unless it is clearly overbuilt; then the simpler one"
@@ -120,6 +143,17 @@ function checkDocument(dir, run, n, bonus) {
   const doc = readIfExists(docPath);
   if (!doc || !doc.trim()) return { stop: false, msg: `${docPath} is missing or empty: write it first` };
   const ctx = { repo: run.repo, dir };
+  // Research: the metrics are chosen after round 1 and fixed before anyone measures, so nobody can
+  // pick the metric that flatters their favourite after seeing the results.
+  if (isResearch(run) && n > 1) {
+    const metrics = metricsPath(dir);
+    if (!existsSync(metrics) || !readFileSync(metrics, "utf8").trim()) return { stop: false, msg: `${metrics} is missing: decide the methodologies, metrics and format from the round 1 proposals and write it first` };
+    if (!run.metrics) run.metrics = sha256(metrics);
+    else if (sha256(metrics) !== run.metrics) {
+      run.failed = "metrics.md changed after round 2 started";
+      return { stop: true, msg: `${run.failed}; the metrics are fixed once members start measuring` };
+    }
+  }
   if (n === 1) {
     const listed = evidenceList(doc);
     const missing = listed.filter((p) => !resolveFile(p, ctx));
@@ -136,7 +170,8 @@ function checkDocument(dir, run, n, bonus) {
     if (!doc.includes(p)) return { stop: false, msg: `document.md must repeat the round 1 evidence list; it is missing ${p}` };
   }
   const q = positionQuotes(doc);
-  if (bonus && !q.A.length && !q.B.length) return null;
+  // Research round 2 is the first measuring round, not a dispute: positions are optional there.
+  if ((bonus || (isResearch(run) && n === 2)) && !q.A.length && !q.B.length) return null;
   const prev = n - 1;
   const problems = checkQuotes(doc, { c1: readIfExists(evidencePath(dir, prev, "c1")) || "", c2: readIfExists(evidencePath(dir, prev, "c2")) || "" }, prev);
   if (!problems.length) return null;
@@ -171,6 +206,17 @@ async function runMember(ctx, seat) {
     bonus,
     testPath: path.join(dir, "evidence-run", "test.md"),
     outputPath: path.join(dir, "evidence-run", "output.txt"),
+    research: isResearch(run)
+      ? {
+          seat,
+          work: workDir(dir, seat),
+          judgementDir: dir,
+          expCommand: `node "${SELF}" exp --dir "${dir}" --seat ${seat}`,
+          metricsPath: n > 1 ? metricsPath(dir) : null,
+          installedPath: installedPath(dir),
+          browserProfile: cfg.browserProfile,
+        }
+      : null,
   });
   const s = st.seats[seat];
   while (!done()) {
@@ -181,6 +227,7 @@ async function runMember(ctx, seat) {
       label: `j${pad(run.judgement)}`,
       cwd,
       addDirs: [run.repo, dir],
+      profile: isResearch(run) ? "researcher" : "analyst",
       prompt,
       timeoutMs,
     });
@@ -213,12 +260,14 @@ async function checkHandoff(ctx, seat) {
   const marks = new Map(prevText ? parseHandoff(prevText).items.filter((i) => i.check).map((i) => [i.key, i.check]) : []);
   const fresh = [];
   let failed = 0;
+  const research = isResearch(run);
+  const ledger = research ? readLedger(ledgerPath(dir)) : [];
   for (const item of handoff.items) {
     if (marks.has(item.key)) {
       item.check = marks.get(item.key);
       continue;
     }
-    const problem = checkCitations(item, { repo: run.repo, dir, cwd: seatDir(dir, n, seat) });
+    const problem = checkCitations(item, { repo: run.repo, dir, cwd: seatDir(dir, n, seat), research, ledger });
     item.check = problem ? `failed R${n} (runner): ${problem}` : null;
     if (problem) failed += 1;
     else fresh.push(item);
@@ -234,8 +283,8 @@ async function checkHandoff(ctx, seat) {
         title: `Committee j${pad(run.judgement)} check ${seat.toUpperCase()} R${n}`,
         label: `j${pad(run.judgement)}`,
         cwd: seatDir(dir, n, seat),
-        addDirs: [run.repo],
-        prompt: checkerPrompt({ repo: run.repo, handoffPath: file, items: fresh, answerPath }),
+        addDirs: research ? [run.repo, dir] : [run.repo],
+        prompt: checkerPrompt({ repo: run.repo, handoffPath: file, items: fresh, answerPath, research: research ? { judgementDir: dir } : null }),
         timeoutMs: parseDuration(cfg.memberTimeout),
       });
       try {
@@ -317,7 +366,9 @@ async function cmdRound() {
     lines.push(`Handoff check: ${failed} ${failed === 1 ? "note" : "notes"} failed (C1 ${checks.c1.failed}, C2 ${checks.c2.failed}).${SEATS.filter((s) => checks[s].missing).map((s) => ` ${s.toUpperCase()} wrote no handoff notes.`).join("")}`);
     if (before !== null && after !== before) lines.push(`Warning: the repository changed during this round. Members must not edit it. git status now shows:\n${after}`);
     const files = SEATS.map((s) => path.relative(dir, evidencePath(dir, n, s))).join(" and ");
-    const next = bonus
+    const next = isResearch(run) && n === 1
+      ? `read ${files}. Decide from their proposals which methodologies to test, the metrics and how each is measured, and the format of the Performance section; write them in ${metricsPath(dir)} (it is fixed once round 2 starts). Then write round-2/document.md telling the members to run those tests, and run: ${cmdLine("round", dir, " --round 2")}`
+      : bonus
       ? `read ${files}, then rewrite verdict.md: rule by the meaning decided before the test (evidence-run/test.md), note any member's objection, or use status conditional if the result was unclear. Then run: ${cmdLine("finish", dir)}`
       : n >= run.maxRounds
         ? `read ${files}. This was the last round the limit allows: write verdict.md, then run: ${cmdLine("finish", dir)}`
@@ -343,7 +394,7 @@ async function cmdFinish() {
   if (er && er.state === "done" && !run.rounds[er.bonusRound]?.checked) {
     return answer(false, [`The evidence run is done, but its extra round ${er.bonusRound} has not run.`], `write round-${er.bonusRound}/document.md with the test result, then run: ${cmdLine("round", dir, ` --round ${er.bonusRound}`)}`);
   }
-  const problems = checkVerdict(parsed, { afterEvidence: Boolean(er) });
+  const problems = checkVerdict(parsed, { afterEvidence: Boolean(er), research: isResearch(run) });
   if (problems.length) {
     run.verdictFailures += 1;
     saveRun(dir, run);
@@ -379,15 +430,106 @@ async function cmdFinish() {
       fields.audit = summary;
       lines.push(`Audit: ${summary}.`);
     }
+    if (isResearch(run)) body = withInstalled(body, dir);
     fields.done = "true";
     writeFileSync(verdictPath, renderVerdict({ fields, body }));
+    if (isResearch(run)) {
+      const copied = copyReport(dir, run, verdictPath);
+      lines.push(copied ? `Report copied to ${copied}.` : `The report could not be copied to ${run.out}; it stays in ${verdictPath}.`);
+    }
     if (["failed-procedural", "stopped"].includes(status)) release(dir, run);
     else deleteRun(dir);
     const audited = !["failed-procedural", "stopped"].includes(status);
-    return answer(true, lines, `tell the user the result: ${verdictPath}.${audited ? ' Mention any audit line that is not "Supported".' : ""}`, { status });
+    const where = isResearch(run) ? (lines.at(-1).match(/^Report copied to (.*)\.$/) || [])[1] || verdictPath : verdictPath;
+    return answer(true, lines, `tell the user the result: ${where}.${audited ? ' Mention any audit line that is not "Supported".' : ""}${isResearch(run) ? " Also say what was installed on their PC (the report lists it)." : ""}`, { status });
   } finally {
     if (existsSync(path.join(dir, "run.json"))) release(dir, run);
   }
+}
+
+// Research: the runner, not the Arbiter, adds what members installed outside their work folders, so
+// the list is never left out of the report.
+function withInstalled(body, dir) {
+  const lines = (readIfExists(installedPath(dir)) || "").split("\n").map((l) => l.trim().replace(/^[-*]\s*/, "")).filter(Boolean);
+  const section = ["## Installed on your PC", "", ...(lines.length ? lines.map((l) => `- ${l}`) : ["Nothing was installed outside the work folders."]), ""].join("\n");
+  const clean = body.replace(/\n## Installed on your PC\n[\s\S]*?(?=\n## |$)/, "\n");
+  const audit = clean.search(/\n## Audit\n/);
+  return audit >= 0 ? `${clean.slice(0, audit).trimEnd()}\n\n${section}${clean.slice(audit)}` : `${clean.trimEnd()}\n\n${section}`;
+}
+
+// The finished report goes to the folder the user started from, as research-NNN-<title>/report.md,
+// with the judgement's figures/ folder beside it. Returns the report path, or null.
+function copyReport(dir, run, verdictPath) {
+  try {
+    const slug = (run.title || "research").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "research";
+    let target = path.join(run.out, `research-${pad(run.judgement)}-${slug}`);
+    for (let i = 2; existsSync(target); i += 1) target = path.join(run.out, `research-${pad(run.judgement)}-${slug}-${i}`);
+    mkdirSync(target, { recursive: true });
+    const text = readFileSync(verdictPath, "utf8");
+    writeFileSync(path.join(target, "report.md"), `${text.trimEnd()}\n\n---\nFull judgement (rounds, saved sources, experiment outputs): ${dir}\n`);
+    if (existsSync(path.join(dir, "figures"))) cpSync(path.join(dir, "figures"), path.join(target, "figures"), { recursive: true });
+    return path.join(target, "report.md");
+  } catch {
+    return null;
+  }
+}
+
+// ---- exp ----------------------------------------------------------------------------------------
+
+// A research member runs each experiment through here. The runner, not the member, writes the
+// command, exit code and full output to work/<seat>/runs/NNN-<name>.txt and records its fingerprint
+// in runs.jsonl, so a cited result is one that really ran.
+async function cmdExp() {
+  const dir = opt("dir") && path.resolve(opt("dir"));
+  const run = dir && existsSync(dir) ? loadRun(dir) : null;
+  if (!run) return answer(false, [`No running judgement at ${dir || "(none given)"}.`], "pass --dir with the judgement folder from your prompt.");
+  if (!isResearch(run)) return answer(false, ["exp is for research judgements only."], "do not run experiments in a decision judgement.");
+  const seat = opt("seat");
+  if (!SEATS.includes(seat)) return answer(false, ["--seat must be c1 or c2: your own seat."], "run exp again with your --seat.");
+  const name = String(opt("name") || "run").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "run";
+  const shellCommand = rest.join(" ").trim();
+  if (!shellCommand) return answer(false, ["No command after --."], 'run: exp --dir <folder> --seat <seat> --name <name> -- <command>');
+  const cfgLoaded = loadConfig();
+  const timeoutMs = parseDuration(opt("timeout") || (cfgLoaded.ok ? cfgLoaded.config.memberTimeout : "45m"));
+  const runs = path.join(workDir(dir, seat), "runs");
+  mkdirSync(runs, { recursive: true });
+  let file;
+  for (let i = readdirSync(runs).length + 1; ; i += 1) {
+    file = path.join(runs, `${pad(i)}-${name}.txt`);
+    try {
+      writeFileSync(file, "", { flag: "wx" });
+      break;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+    }
+  }
+  const cwd = opt("cwd") ? path.resolve(opt("cwd")) : workDir(dir, seat);
+  const started = Date.now();
+  const ran = await new Promise((resolve) => {
+    const child = spawn(shellCommand, { cwd, shell: true, windowsHide: true, env: process.env });
+    let out = "";
+    const keep = (d) => {
+      if (out.length < 2_000_000) out += d;
+    };
+    child.stdout.on("data", keep);
+    child.stderr.on("data", keep);
+    const timer = setTimeout(() => killTree(child.pid), timeoutMs);
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      resolve({ code, signal, out });
+    });
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      resolve({ code: null, out: `could not start: ${e.message}` });
+    });
+  });
+  const seconds = ((Date.now() - started) / 1000).toFixed(1);
+  const exit = ran.code ?? ran.signal ?? "none";
+  writeFileSync(file, `$ ${shellCommand}\n(run by the committee runner for ${seat.toUpperCase()} in ${cwd}; exit code ${exit}; ${seconds} s; ${new Date().toISOString()})\n----- output -----\n${ran.out}`);
+  const rel = path.relative(dir, file).split(path.sep).join("/");
+  appendFileSync(ledgerPath(dir), JSON.stringify({ file: rel, sha256: sha256(file), seat, command: shellCommand, exit, at: new Date().toISOString() }) + "\n");
+  const tail = ran.out.length > 4000 ? `…\n${ran.out.slice(-4000)}` : ran.out;
+  return answer(ran.code === 0, [`Exit code ${exit} after ${seconds} s. Output saved as ${rel} (cite it by that path, with lines).`, "----- output -----", tail.trimEnd()], "cite the saved output for any result you use; never edit it.", { file: rel, exit });
 }
 
 // ---- status and stop --------------------------------------------------------------------------
@@ -437,9 +579,9 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
   });
 }
 
-const commands = { new: cmdNew, round: cmdRound, finish: cmdFinish, status: cmdStatus, stop: cmdStop };
+const commands = { new: cmdNew, round: cmdRound, finish: cmdFinish, status: cmdStatus, stop: cmdStop, exp: cmdExp };
 if (!commands[command]) {
-  process.stdout.write(readFileSync(SELF, "utf8").split("\n").slice(1, 12).map((l) => l.replace(/^\/\/ ?/, "")).join("\n") + "\n");
+  process.stdout.write(readFileSync(SELF, "utf8").split("\n").slice(1, 13).map((l) => l.replace(/^\/\/ ?/, "")).join("\n") + "\n");
   process.exitCode = 2;
 } else {
   await commands[command]();

@@ -17,6 +17,42 @@ also have an installed skill called committee-member, it is an older version, so
   what you see in your own words; another reader may see it differently.
 - Write your reasoning and conclusion in your own words. Never name a model, provider or vendor.
 
+## Research mode
+
+When your prompt says `Mode: research`, this section replaces "What you do". The question is open:
+your job is to find out, try things, and measure, not only to read.
+
+- Never edit, create or delete anything in the repository. Work in your seat's work folder; it is
+  kept for the whole judgement, so later members in your seat find your code and saved pages there.
+  `handoff.md` and `evidence.md` still go in your round folder.
+- You run unattended with a shell, the web and your skills. Install whatever you need (packages,
+  toolchains such as Lean, models). Prefer installing inside your work folder (a virtual
+  environment, local packages). For anything installed outside it, add one line to the installed
+  list your prompt names: what, the command, your seat and round. Nobody is there to ask.
+- **Browsing.** Use the ego-browser skill in the ego lite Profile your prompt names, never another
+  Profile. Read and browse only: never sign in, submit a form, post, comment, buy, or change a
+  setting on any site. It still runs on the user's own connection. If ego lite is not available,
+  use your own web tools under the same rules.
+- **Save what you rely on.** For every page you cite, save its text (an ego-browser snapshot, or the
+  page text) as a file in `sources/` in your work folder, starting with its URL and the date you
+  read it. Cite the saved file, with lines, beside the URL: `https://example.com/doc; work/c1/sources/example-doc.md:12-30`.
+  A URL without its saved copy is marked failed.
+- **Run every experiment through the runner.** Use the `exp` command your prompt gives, with a
+  short `--name`. It runs your command, and the runner itself saves the command, exit code and full
+  output as `work/<seat>/runs/NNN-<name>.txt`. Cite that file, with lines, for every result and
+  every number. Never write or edit a file in `runs/` yourself: an output the runner did not
+  record, or one changed after it, is marked failed. A Lean proof counts when `exp` shows it
+  compiling with exit code 0.
+- **Round 1** researches the topic: what is known, the methodologies worth testing, and a proposal
+  for the metrics that would show which one is best and the format to compare them in (a table, a
+  graph, ...), with the reason for each. Do not run the full comparison yet.
+- **From round 2** the methodologies, metrics and format are fixed in the metrics file your prompt
+  names. Test each methodology on exactly those metrics, and say how you tested it so another
+  member could repeat it. If a graph helps, make the image in your work folder with an experiment
+  and cite the run that made it.
+- Your evidence.md ends with your recommendation, how you tested each methodology, and your results
+  in the fixed format, every number cited to its run output.
+
 ## From round 2
 
 - `## Position A` and `## Position B` quote two members word for word. One is your own seat's last
@@ -50,7 +86,7 @@ the Arbiter does not. Each item is a heading with field lines:
   source and separate several with `;`:
   - a file, with lines if you can: `src/queue.ts`, `src/queue.ts:40-58`, `src/queue.ts:5-6, 17-20`
   - a folder you searched: `src/`
-  - a URL: `https://...`
+  - a URL: `https://...` (in research mode, always with its saved copy beside it)
   - a command: `cmd: <command>`
   Paths are relative to the repository, or absolute. The round document is
   `../document.md`. Put no other words on the Source line: say how you searched on the `How:` line. Items without a source, or citing lines

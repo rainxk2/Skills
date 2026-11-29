@@ -2,7 +2,8 @@
 // A stand-in for `claude` and `codex` in the tests. It reads the prompt from stdin, finds its role
 // from the prompt's first line, and writes the files a real agent would. FAKE_LOG gets one JSON line
 // per call; FAKE_SCENARIO (a JSON file) bends the behaviour for a test.
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const [family, ...args] = process.argv.slice(2);
@@ -24,6 +25,39 @@ function nth(key) {
   counts[key] = (counts[key] || 0) + 1;
   writeFileSync(file, JSON.stringify(counts));
   return counts[key];
+}
+
+// A research member: saves a page, runs one experiment through the runner's `exp`, and cites both.
+if (role === "committee member" && /^Mode: research/m.test(prompt)) {
+  const seat = grab(/committee member (C\d)/).toLowerCase();
+  const round = Number(grab(/round (\d+)\./));
+  const cwd = grab(/Your round folder: (.*?)\. handoff/);
+  const work = grab(/work folder, kept for the whole judgement: (.*?)\. Put/);
+  const exp = grab(/through the runner, from any folder: (.*) --name/);
+  const installed = grab(/add one line to (.*)\.$/m);
+  const key = `${seat}-r${round}`;
+  mkdirSync(path.join(work, "sources"), { recursive: true });
+  writeFileSync(path.join(work, "sources", "docs.md"), "URL: https://example.com/docs\nRead: 2026-11-29\n\nMethod A is the documented default.\n");
+  const [runner, ...expArgs] = exp.match(/"[^"]*"|\S+/g).map((a) => a.replace(/^"|"$/g, "")).slice(1);
+  const value = seat === "c1" ? "0.91" : "0.87";
+  const r = spawnSync(process.execPath, [runner, ...expArgs, "--name", `bench r${round}`, "--json", "--", `node -e "console.log('accuracy: ${value}')"`], { encoding: "utf8" });
+  const runFile = JSON.parse(r.stdout).file;
+  if ((scenario.editRun || []).includes(key)) appendFileSync(path.join(path.dirname(path.dirname(work)), runFile), "accuracy: 0.99\n");
+  const items = [
+    `### Method A is the documented default\n- Source: https://example.com/docs; work/${seat}/sources/docs.md:4\n- Found: the docs name Method A as the default.`,
+    `### Method A scores ${value}\n- Source: ${runFile}:4\n- Found: accuracy ${value}.`,
+  ];
+  if ((scenario.urlOnly || []).includes(key)) items.push("### Only a link\n- Source: https://example.com/other\n- Found: something.");
+  if ((scenario.forgedRun || []).includes(key)) {
+    mkdirSync(path.join(work, "runs"), { recursive: true });
+    writeFileSync(path.join(work, "runs", "900-typed.txt"), "accuracy: 1.00\n");
+    items.push(`### A typed result\n- Source: work/${seat}/runs/900-typed.txt:1\n- Found: accuracy 1.00.`);
+  }
+  writeFileSync(path.join(cwd, "handoff.md"), `${items.join("\n\n")}\n`);
+  if (round === 1 && seat === "c1") appendFileSync(installed, "lean4 toolchain (elan), C1 round 1\n");
+  const metrics = /metrics and the format are fixed in (.*?)\. Measure/.exec(prompt);
+  writeFileSync(path.join(cwd, "evidence.md"), `# ${seat} round ${round}\n\n${seat.toUpperCase()} measured Method A at accuracy ${value} (${runFile}:4).${metrics ? ` Metrics from ${metrics[1]}.` : " Proposed metric: accuracy."}\n`);
+  process.exit(0);
 }
 
 if (role === "committee member") {
