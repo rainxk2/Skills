@@ -17,8 +17,6 @@ export const DEFAULTS = {
   mergeMethod: "squash",
   prLanguage: "english",
   humanizer: null,
-  agentTimeout: "60m",
-  checkTimeout: "15m",
   runsDir: null,
 };
 
@@ -41,9 +39,14 @@ export function loadOrchestration(env = process.env) {
     return resolveRole(ref, models, `orchestration.${where}`, errors);
   };
   for (const role of ROLES) orch[role] = pick(raw[role], role);
+  // The Watcher is optional: with none set, nothing checks for hung agents.
+  orch.watcher = raw.watcher === undefined || raw.watcher === null || raw.watcher === "" ? null : pick(raw.watcher, "watcher");
   // The plan checker was removed: an older config may still name one, and it is ignored.
   delete orch.planChecker;
   delete orch.planCheckers;
+  // Time limits were removed (the Orchestrator restarts a hung agent): an older config's are ignored.
+  delete orch.agentTimeout;
+  delete orch.checkTimeout;
   if (typeof orch.crossReview !== "boolean") errors.push("orchestration.crossReview must be true or false");
   if (!Number.isInteger(orch.handoffCap) || orch.handoffCap < 1 || orch.handoffCap > 20) errors.push("orchestration.handoffCap must be a whole number from 1 to 20");
   if (!Number.isInteger(orch.parallel) || orch.parallel < 1 || orch.parallel > 10) errors.push("orchestration.parallel must be a whole number from 1 to 10");
@@ -51,13 +54,6 @@ export function loadOrchestration(env = process.env) {
   if (!MERGE_METHODS.includes(orch.mergeMethod)) errors.push(`orchestration.mergeMethod must be one of ${MERGE_METHODS.join(", ")}`);
   if (!["english", "korean"].includes(orch.prLanguage)) errors.push('orchestration.prLanguage must be "english" or "korean"');
   if (orch.humanizer !== null && (typeof orch.humanizer !== "string" || !/^[\w:.-]+$/.test(orch.humanizer))) errors.push("orchestration.humanizer must be a skill name or null");
-  for (const key of ["agentTimeout", "checkTimeout"]) {
-    try {
-      parseDuration(orch[key]);
-    } catch (e) {
-      errors.push(`orchestration.${key}: ${e.message}`);
-    }
-  }
   if (errors.length) return { ok: false, file: loaded.file, errors };
   return { ok: true, file: loaded.file, config, orch };
 }

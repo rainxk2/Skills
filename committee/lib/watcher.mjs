@@ -1,0 +1,326 @@
+#!/usr/bin/env node
+// The Watcher: one background process per job folder (a Committee judgement or an Orchestration
+// run). Every 5 minutes it looks at every agent the job is running and at the Orchestrator or
+// Arbiter in charge of it. It writes no report and stays quiet while everything is fine.
+//
+// - An agent that looks hung (judged by the watcher model from its latest output): the Watcher
+//   messages the Orchestrator or Arbiter, who decides whether to restart it. Crashes need no
+//   Watcher: the runner sees the process end and starts it again at once. An agent that is gone
+//   because it finished its task is not reported.
+// - The job's runner (the process holding run.json's lock) died while the job was unfinished: the
+//   Watcher messages the Orchestrator or Arbiter.
+// - The Orchestrator or Arbiter itself: it sends a heartbeat every 15 minutes (`heartbeat()` below,
+//   called by every runner command). Paseo shows it ended or errored = dead; Paseo shows it running
+//   with no heartbeat for over 20 minutes = hung. Either way the Watcher replaces it, with the same
+//   model, and the new one continues from the job folder (respawn.md holds its instructions).
+//   Waiting (idle in Paseo, or asking for a permission) is fine: it is waiting for the user.
+//
+// The Orchestrator or Arbiter in turn keeps the Watcher alive: every heartbeat starts it again if it
+// is not running.
+//
+//   node watcher.mjs --dir <job folder> --kind committee|orchestration
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadConfig, resolveRole } from "./config.mjs";
+import { binary, listAgents, resolveCommand, runAgent } from "./launch.mjs";
+
+const SELF = fileURLToPath(import.meta.url);
+export const KINDS = ["committee", "orchestration"];
+const EVERY_MS = Number(process.env.COMMITTEE_WATCH_EVERY_MS ?? 5 * 60_000);
+const HEARTBEAT_LATE_MS = Number(process.env.COMMITTEE_HEARTBEAT_LATE_MS ?? 20 * 60_000);
+const WATCHER = "watcher";
+
+const files = (dir) => ({
+  pid: path.join(dir, "watcher.json"),
+  heartbeat: path.join(dir, "heartbeat.json"),
+  off: path.join(dir, "watch-off"),
+  respawn: path.join(dir, "respawn.md"),
+  seen: path.join(dir, "watcher", "seen.json"),
+  log: path.join(dir, "watcher", "watcher.log"),
+});
+const readJson = (f) => {
+  try {
+    return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : null;
+  } catch {
+    return null;
+  }
+};
+const alive = (pid) => {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+};
+
+// ---- called by the runners ----------------------------------------------------------------------
+
+// The Orchestrator's or Arbiter's heartbeat. Every runner command calls it. It records who sent it
+// (the Paseo agent id, and the runner registry entry when a runner launched it) and starts the
+// Watcher when it is not running.
+export function heartbeat(dir, kind, env = process.env) {
+  if (!dir || !existsSync(dir)) return;
+  const f = files(dir);
+  const previous = readJson(f.heartbeat) || {};
+  const agentId = env.PASEO_AGENT_ID?.trim() || previous.agentId || null;
+  writeFileSync(
+    f.heartbeat,
+    JSON.stringify({ at: new Date().toISOString(), agentId, registry: env.COMMITTEE_AGENT_REGISTRY || previous.registry || null, name: env.COMMITTEE_AGENT_NAME || previous.name || null }, null, 2) + "\n",
+  );
+  if (existsSync(f.off) || env.COMMITTEE_WATCHER_OFF === "1") return;
+  const running = readJson(f.pid);
+  if (running && alive(running.pid)) return;
+  startWatcher(dir, kind, env);
+}
+
+export function startWatcher(dir, kind, env = process.env) {
+  const f = files(dir);
+  mkdirSync(path.dirname(f.log), { recursive: true });
+  const out = openSync(f.log, "a");
+  const child = spawn(process.execPath, [SELF, "--dir", dir, "--kind", kind], { detached: true, stdio: ["ignore", out, out], windowsHide: true, env });
+  child.unref();
+  writeFileSync(f.pid, JSON.stringify({ pid: child.pid, kind, started: new Date().toISOString() }, null, 2) + "\n");
+}
+
+// The job is over (finished or stopped): the Watcher ends at its next check.
+export function watchOff(dir) {
+  if (dir && existsSync(dir)) writeFileSync(files(dir).off, new Date().toISOString() + "\n");
+}
+
+// ---- Paseo --------------------------------------------------------------------------------------
+
+function paseo(args, env) {
+  const cmd = resolveCommand(binary("paseo", env), args);
+  return spawnSync(cmd.file, cmd.args, { encoding: "utf8", windowsHide: true, windowsVerbatimArguments: Boolean(cmd.verbatim), env, timeout: 120_000 });
+}
+
+function inspect(id, env) {
+  const r = paseo(["inspect", id, "--json"], env);
+  if (r.status !== 0) return null;
+  try {
+    const j = JSON.parse(r.stdout);
+    return Array.isArray(j) ? j[0] : j;
+  } catch {
+    return null;
+  }
+}
+
+// Sends a message through a file: cmd.exe cannot carry newlines in an argument.
+function send(id, text, dir, env) {
+  const file = path.join(dir, "watcher", `message-${Date.now()}.md`);
+  writeFileSync(file, text);
+  const r = paseo(["send", id, "--prompt-file", file, "--no-wait"], env);
+  rmSync(file, { force: true });
+  return r.status === 0;
+}
+
+// With the Paseo launcher an agent's own log is the `paseo run` output, which stays empty until the
+// agent ends, so the latest timeline entries come from `paseo logs`.
+function paseoTails(titles, env) {
+  const ls = paseo(["ls", "-a", "--json"], env);
+  let rows = [];
+  try {
+    rows = JSON.parse(ls.stdout || "[]");
+  } catch {
+    return {};
+  }
+  const tails = {};
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const id = r.agentId || r.id || r.Id;
+    const title = r.title || r.Name || r.name;
+    if (!id || !title || !titles.includes(title)) continue;
+    const logs = paseo(["logs", id, "--tail", "15"], env);
+    if (logs.status === 0) tails[title] = String(logs.stdout || "").trim().split(/\r?\n/).filter(Boolean).slice(-15);
+  }
+  return tails;
+}
+
+// ---- one check ----------------------------------------------------------------------------------
+
+function watcherSpec(config, kind) {
+  const raw = kind === "orchestration" ? config.orchestration?.watcher : config.watcher;
+  if (!raw) return null;
+  if (typeof raw === "object" && raw.family && raw.model) return raw;
+  const errors = [];
+  const spec = resolveRole(raw, config.models || {}, kind === "orchestration" ? "orchestration.watcher" : "watcher", errors);
+  return errors.length ? null : spec;
+}
+
+export function hangPrompt({ agents, answerPath }) {
+  return [
+    "Role: watcher",
+    "",
+    "You watch AI agents that are working on a job right now. For each agent below, decide from its latest output whether it is still working or looks hung.",
+    "Hung means: the output has not moved since the last check 5 minutes ago and the last lines show no long-running step (a build, a test run, a download, a long think); or it repeats the same step over and over; or it waits for input nobody will give (a prompt, a permission question, a login).",
+    "Working means anything else. A quiet stretch during a build or a test run is working. When unsure, say working.",
+    "",
+    ...agents.flatMap((a) => [
+      `## ${a.name} (${a.model || "?"})`,
+      `- running since ${a.started}; output changed since the last check: ${a.changed === null ? "first check" : a.changed ? "yes" : "no"}; log file last written ${a.idleMinutes} min ago`,
+      `- log: ${a.log}`,
+      "- last lines:",
+      ...(a.tail.length ? a.tail.map((l) => `    | ${l.slice(0, 300)}`) : ["    (no output yet)"]),
+      "",
+    ]),
+    `Read the log files if the last lines are not enough. Then write ${answerPath} as JSON and nothing else:`,
+    '[{"name": "<agent name>", "state": "working" or "hung", "reason": "<one line: what you saw>"}]',
+    "One entry per agent above. Do not reply with a summary: the file is the result.",
+  ].join("\n");
+}
+
+const restartCommand = (kind, dir, name) =>
+  kind === "orchestration"
+    ? `node "${path.resolve(path.dirname(SELF), "../../orchestration/orchestrate.mjs")}" restart --dir "${dir}" --agent ${name}`
+    : `node "${path.resolve(path.dirname(SELF), "../committee.mjs")}" restart --dir "${dir}" --agent ${name}`;
+
+export async function checkOnce({ dir, kind, env = process.env, log = () => {} }) {
+  const f = files(dir);
+  mkdirSync(path.join(dir, "watcher"), { recursive: true });
+  const loaded = loadConfig(env);
+  if (!loaded.ok) return log(`config: ${loaded.errors.join("; ")}`);
+  const config = loaded.config;
+  const usesPaseo = config.launcher === "paseo";
+  const hb = readJson(f.heartbeat) || {};
+  const tell = (text) => {
+    if (!hb.agentId || !usesPaseo) return log(`no Orchestrator or Arbiter to tell: ${text}`);
+    log(`told ${hb.agentId}: ${text.split("\n")[0]}`);
+    send(hb.agentId, text, dir, env);
+  };
+  const seen = readJson(f.seen) || { sigs: {}, told: {} };
+
+  // 1. The Orchestrator or Arbiter. A replacement starts from the job's status, so nothing else
+  // needs telling this time.
+  if (usesPaseo && hb.agentId) {
+    const info = inspect(hb.agentId, env);
+    const status = info ? String(info.Status || info.status || "").toLowerCase() : "missing";
+    const waiting = status === "idle" || (info && (info.PendingPermissions || []).length > 0);
+    const late = Date.now() - Date.parse(hb.at || 0) > HEARTBEAT_LATE_MS;
+    // Paseo can fail to answer for a moment: "missing" counts only on two checks in a row.
+    seen.missing = status === "missing" ? (seen.missing || 0) + 1 : 0;
+    const dead = ["error", "closed"].includes(status) || seen.missing >= 2;
+    if (!waiting && (dead || (status === "running" && late))) {
+      log(`${hb.agentId} is ${dead ? `dead (${status})` : "hung (no heartbeat for over 20 minutes)"}; replacing it`);
+      replace({ dir, kind, hb, info, env, log, config });
+      seen.missing = 0;
+      writeFileSync(f.seen, JSON.stringify(seen, null, 2) + "\n");
+      return;
+    }
+  }
+
+  // 2. The job's runner died while the job was unfinished.
+  const run = readJson(path.join(dir, "run.json"));
+  if (run?.lock?.pid && !alive(run.lock.pid) && !run.stopped) {
+    const key = `runner-${run.lock.pid}`;
+    if (!seen.told[key]) {
+      tell(`Watcher: the runner of this job ("${run.lock.command}", process ${run.lock.pid}) has died before finishing. Run the same command again to continue: the job folder is ${dir}.`);
+      seen.told[key] = true;
+    }
+  }
+
+  // 3. Hung agents.
+  const agents = listAgents(path.join(dir, "agents")).filter((a) => !a.name.startsWith(WATCHER));
+  const spec = watcherSpec(config, kind);
+  if (agents.length && spec) {
+    const extra = usesPaseo ? paseoTails(agents.map((a) => a.title).filter(Boolean), env) : {};
+    for (const a of agents) {
+      if (extra[a.title]) a.tail = extra[a.title];
+      a.sig = `${a.logBytes}|${a.tail.join("\n")}`;
+      a.changed = seen.sigs[a.name] === undefined ? null : seen.sigs[a.name] !== a.sig;
+    }
+    const work = path.join(dir, "watcher");
+    const answerPath = path.join(work, "answer.json");
+    rmSync(answerPath, { force: true });
+    await runAgent(spec, { launcher: config.launcher, name: `${WATCHER}-${Date.now()}`, title: `Watcher ${path.basename(dir)}`, label: `watch-${path.basename(dir)}`, cwd: work, profile: "analyst", timeoutMs: null, prompt: hangPrompt({ agents, answerPath }), env, registry: null });
+    const verdicts = readJson(answerPath);
+    for (const v of Array.isArray(verdicts) ? verdicts : []) {
+      const a = agents.find((x) => x.name === v?.name);
+      if (!a || v.state !== "hung") continue;
+      const key = `hung-${a.name}-${a.sig.length}-${a.logBytes}`;
+      if (seen.told[key]) continue;
+      tell(`Watcher: ${a.name} (${a.model || "?"}) looks hung: ${String(v.reason || "").trim() || "its output has not moved"}. Its log: ${a.log}. If you agree, restart it: ${restartCommand(kind, dir, a.name)}`);
+      seen.told[key] = true;
+    }
+    seen.sigs = Object.fromEntries(agents.map((a) => [a.name, a.sig]));
+  }
+
+  mkdirSync(path.dirname(f.seen), { recursive: true });
+  writeFileSync(f.seen, JSON.stringify(seen, null, 2) + "\n");
+}
+
+// A runner launched it (the Arbiter Loop's Orchestrator): that runner restarts it. Otherwise a new
+// Paseo agent with the same model takes over, and the old one is stopped first so two never work
+// on one job.
+function replace({ dir, kind, hb, info, env, log, config }) {
+  const f = files(dir);
+  if (hb.registry && hb.name) {
+    const a = listAgents(hb.registry).find((x) => x.name === hb.name || x.name.startsWith(`${hb.name}-restart`));
+    if (a) {
+      writeFileSync(path.join(hb.registry, `${a.name}.restarted`), "");
+      try {
+        process.kill(a.pid);
+      } catch {}
+      writeFileSync(f.heartbeat, JSON.stringify({ ...hb, at: new Date().toISOString() }, null, 2) + "\n");
+      return log(`restarted ${a.name} through its runner`);
+    }
+  }
+  // Paseo no longer knows the agent: an Orchestrator takes the model on the Orchestrator card.
+  if (!info && kind === "orchestration" && config.orchestration?.orchestrator) {
+    const errors = [];
+    const spec = resolveRole(config.orchestration.orchestrator, config.models || {}, "orchestration.orchestrator", errors);
+    if (spec) info = { Provider: spec.paseoProvider || spec.family, Model: spec.model, Thinking: spec.effort, Name: "Orchestrator", Cwd: dir };
+  }
+  if (!info) return log("cannot replace it: Paseo no longer knows its model, so the job waits for the user");
+  paseo(["stop", hb.agentId], env);
+  const respawn = existsSync(f.respawn) ? readFileSync(f.respawn, "utf8") : `The previous ${kind === "orchestration" ? "Orchestrator" : "Arbiter"} of the job in ${dir} stopped responding. You take over: read the job folder, run the runner's status command, and continue from there.`;
+  const promptFile = path.join(dir, "watcher", `respawn-${Date.now()}.md`);
+  writeFileSync(promptFile, respawn);
+  const provider = String(info.Provider || info.provider || "");
+  const model = String(info.Model || info.model || "");
+  const args = ["run", "--json", "--no-wait", "--provider", model && model !== "-" ? `${provider}/${model}` : provider, "--cwd", String(info.Cwd || info.cwd || dir), "--title", `${String(info.Name || info.title || (kind === "orchestration" ? "Orchestrator" : "Arbiter")).replace(/( \(replaced\))+$/, "")} (replaced)`];
+  const thinking = info.Thinking || info.thinking;
+  if (thinking && thinking !== "auto") args.push("--thinking", String(thinking));
+  args.push(`Read ${promptFile} and do exactly what it says.`);
+  const r = paseo(args, env);
+  const id = (/"agentId"\s*:\s*"([^"]+)"/.exec(r.stdout || "") || [])[1];
+  if (!id) return log(`could not start a replacement: ${(r.stderr || r.stdout || "").trim().slice(0, 300)}`);
+  writeFileSync(f.heartbeat, JSON.stringify({ at: new Date().toISOString(), agentId: id, registry: null, name: null, replaced: hb.agentId }, null, 2) + "\n");
+  log(`started ${id} in place of ${hb.agentId}`);
+}
+
+// ---- the process --------------------------------------------------------------------------------
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const opt = (n) => {
+    const i = argv.indexOf(`--${n}`);
+    return i >= 0 ? argv[i + 1] : undefined;
+  };
+  const dir = opt("dir") && path.resolve(opt("dir"));
+  const kind = opt("kind");
+  if (!dir || !KINDS.includes(kind)) {
+    process.stderr.write("usage: node watcher.mjs --dir <job folder> --kind committee|orchestration\n");
+    process.exit(2);
+  }
+  const f = files(dir);
+  const log = (m) => process.stdout.write(`${new Date().toISOString()} ${m}\n`);
+  log(`watching ${dir} (${kind}) every ${Math.round(EVERY_MS / 1000)} s`);
+  for (;;) {
+    await new Promise((r) => setTimeout(r, EVERY_MS));
+    if (!existsSync(dir) || existsSync(f.off)) break;
+    const me = readJson(f.pid);
+    if (me && me.pid !== process.pid && alive(me.pid)) break; // another Watcher took over
+    try {
+      await checkOnce({ dir, kind, log });
+    } catch (e) {
+      log(`check failed: ${e.stack || e.message}`);
+    }
+  }
+  log("job over; watcher ends");
+  if (readJson(f.pid)?.pid === process.pid) rmSync(f.pid, { force: true });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === SELF) await main();

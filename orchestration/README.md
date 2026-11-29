@@ -1,7 +1,7 @@
 # Orchestration
 
 Builds a decided plan as separate pull requests. You give it a Committee verdict, a plan or plain
-words. The chat you start it from (the **lead**) reads the code, splits the work into tasks and
+words. The chat you start it from (the **Orchestrator**) reads the code, splits the work into tasks and
 writes each task's checks. Then, for each task:
 
 1. the **Implementer** builds it on its own branch, and the runner runs the checks itself,
@@ -11,11 +11,20 @@ writes each task's checks. Then, for each task:
 4. the **Merger** writes the PR in your language and style, and the runner opens and merges it.
 
 Tasks run side by side unless they touch the same files. A task that fails or escalates does not
-stop the others. At the end the lead combines the task reports (screenshots, Excalidraw diagrams,
-videos) into one PDF report.
+stop the others. At the end the Orchestrator combines the task reports (screenshots, Excalidraw diagrams,
+videos) into one report, as a PDF and a Word file.
+
+Nothing stops because something crashed: the runner starts a crashed agent again, every time. There
+are no time limits. The **Watcher** (a cheap model you pick) checks every running agent every 5
+minutes and messages the Orchestrator when one looks hung; the Orchestrator decides whether to
+restart it. The Orchestrator sends the Watcher a heartbeat at least every 15 minutes; if it dies, or
+hangs with no heartbeat for 20 minutes, the Watcher starts a new Orchestrator with the same model,
+which carries on from the run folder. An Orchestrator waiting for your answer is left alone.
 
 It needs Node 18+, git, the `claude` and/or `codex` command-line tools, and the GitHub CLI (`gh`)
-signed in. Building the PDF needs Edge or Chrome and a connection.
+signed in. Building the PDF needs Edge or Chrome and a connection; the Word file needs pandoc
+(installed on first use on Windows). The Watcher messages and replaces agents through Paseo, so it
+works with the Paseo launcher.
 
 ## Install
 
@@ -44,7 +53,8 @@ The `orchestration` section of `~/.committee/config.json` (edited from the setti
 | `baseBranch` | Where PRs go unless the request names another branch. |
 | `mergeMethod` | `squash`, `merge` or `rebase`. |
 | `prLanguage`, `humanizer` | The PR text's language, and a skill the Merger runs on it. |
-| `agentTimeout`, `checkTimeout`, `runsDir` | Time limits, and where run folders go (default `Documents/Orchestration`). |
+| `watcher` | The Watcher's model. Empty means no Watcher. It always checks every 5 minutes. |
+| `runsDir` | Where run folders go (default `Documents/Orchestration`). |
 
 ## Files
 

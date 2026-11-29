@@ -35,8 +35,7 @@
     "mergeMethod": "squash",
     "prLanguage": "english",
     "humanizer": null,
-    "agentTimeout": "60m",
-    "checkTimeout": "15m",
+    "watcher": null,
     "runsDir": null
   },
   "loop": {

@@ -38,7 +38,7 @@ export function killTree(pid) {
 
 // On Windows, npm installs CLIs as .cmd shims, which Node cannot start without cmd.exe. Arguments
 // here are built by the runner, never by an agent, and anything cmd.exe would reinterpret is refused.
-function resolveCommand(cmd, args) {
+export function resolveCommand(cmd, args) {
   if (process.platform !== "win32" || /\.(exe|com)$/i.test(cmd)) return { file: cmd, args };
   const found = spawnSync("where", [cmd], { encoding: "utf8" });
   const first = String(found.stdout || "").split(/\r?\n/).find(Boolean);

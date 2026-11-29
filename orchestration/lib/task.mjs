@@ -8,13 +8,16 @@
 // the Merger, opened as a PR against the base branch and merged, one merge at a time.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { runAgent } from "../../committee/lib/launch.mjs";
-import { parseDuration } from "./config.mjs";
+import { registerAgent, runAgent, takeRestartMark, unregisterAgent } from "../../committee/lib/launch.mjs";
 import { changedFiles, commitAll, diffStat, dirty, gh, git, head, localHasBranch, merging, remoteHasBranch, runCheck } from "./git.mjs";
 import { filesOverlap, undeclared } from "./plan.mjs";
 import { implementerPrompt, mergerPrompt, reviewerPrompt } from "./prompts.mjs";
 
-const RESTARTS = 2;
+// An agent that stops without leaving a result (a crash, or the Orchestrator killing one it judged hung) is
+// started again, every time. A crash never fails or stops a task. The pause keeps a model that
+// cannot start at all from being relaunched in a tight loop; `stop` still ends the run.
+const RESTART_PAUSE_MS = Number(process.env.ORCHESTRATION_RESTART_PAUSE_MS ?? 30_000);
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const IMAGE = /\.(png|jpe?g|webp|gif)$/i;
 const VIDEO = /\.(webm|mp4|mov)$/i;
 
@@ -59,8 +62,18 @@ function writeBrief(ctx, task) {
 async function runChecks(ctx, task, wt) {
   const lines = [];
   let failed = 0;
-  for (const c of task.checks.filter((x) => x.command)) {
-    const r = await runCheck(c.command, wt, parseDuration(ctx.orch.checkTimeout));
+  const commands = task.checks.filter((x) => x.command);
+  for (const [i, c] of commands.entries()) {
+    // Each check is in the registry while it runs, so the Orchestrator can restart one that hangs.
+    const name = `orch${ctx.run.run}-${task.id}-check${i + 1}`;
+    let r;
+    do {
+      r = await runCheck(c.command, wt, {
+        logFile: path.join(taskDir(ctx.dir, task.id), `${name}.log`),
+        onStart: (pid) => registerAgent(ctx.registry, { name, title: `Orchestration ${task.id} check: ${c.command}`, model: "check command", pid, log: path.join(taskDir(ctx.dir, task.id), `${name}.log`) }),
+      });
+      unregisterAgent(ctx.registry, name);
+    } while (takeRestartMark(ctx.registry, name) && !ctx.stopped());
     if (r.code !== 0) failed += 1;
     lines.push(`$ ${c.command}`, `(exit ${r.code ?? r.signal}, ${r.seconds} s)`, r.out.trimEnd(), "");
   }
@@ -88,7 +101,8 @@ async function agent(ctx, spec, opts) {
     launcher: cfg.launcher,
     label: `orch-${String(run.run).padStart(3, "0")}`,
     profile: "tester",
-    timeoutMs: parseDuration(orch.agentTimeout),
+    // No time limit: the Orchestrator watches for a hung agent and restarts it.
+    timeoutMs: null,
     ...opts,
   });
 }
@@ -135,8 +149,9 @@ export async function runTask(ctx, task) {
 
   // 2. Implementer.
   const notesPath = path.join(td, "implementer.md");
-  for (let attempt = 0; attempt <= RESTARTS; attempt += 1) {
+  for (let attempt = 0; ; attempt += 1) {
     if (stopped()) return end("stopped");
+    if (attempt) await pause(RESTART_PAUSE_MS);
     const res = await agent(ctx, orch.implementer, {
       name: `orch${run.run}-${task.id}-impl-${attempt}`,
       title: `Orchestration ${task.id} implementer`,
@@ -144,10 +159,11 @@ export async function runTask(ctx, task) {
       addDirs: [td],
       prompt: implementerPrompt({ task, briefPath, worktree: wt, notesPath }),
     });
+    st.restarts = (st.restarts || 0) + (res.restarts || 0);
     if (nonEmpty(notesPath) || dirty(wt) || head(wt) !== base) break;
-    if (res.status === "timeout") return end("failed", `the implementer ran out of time (${orch.agentTimeout})`);
-    if (res.status === "error") return end("failed", `the implementer could not start: ${res.detail}. Log: ${res.logFile}`);
-    if (attempt === RESTARTS) return end("failed", `the implementer stopped without a result ${RESTARTS + 1} times. Log: ${res.logFile}`);
+    st.restarts += 1;
+    st.lastRestart = `the implementer stopped without a result (${res.status}${res.detail ? `: ${res.detail}` : ""}). Log: ${res.logFile}`;
+    save();
   }
   if (stopped()) return end("stopped");
   commitAll(wt, `${task.id}: ${task.title}`);
@@ -182,13 +198,16 @@ export async function runTask(ctx, task) {
     }
     const before = head(wt);
     const prompt = reviewerPrompt({ task, letter, round, briefPath, worktree: wt, checksPath: path.join(td, "checks.txt"), previousNote, conflict, dir: rd, report: task.report });
-    for (let attempt = 0; attempt <= RESTARTS; attempt += 1) {
+    for (let attempt = 0; ; attempt += 1) {
+      if (stopped()) return end("stopped");
+      if (attempt) await pause(RESTART_PAUSE_MS);
       const res = await agent(ctx, spec, { name: `orch${run.run}-${task.id}-r${round}${letter}-${attempt}`, title: `Orchestration ${task.id} Reviewer ${letter} R${round}`, cwd: wt, addDirs: [rd, td], prompt });
       if (stopped()) return end("stopped");
+      st.restarts = (st.restarts || 0) + (res.restarts || 0);
       if (nonEmpty(path.join(rd, "note.md")) || nonEmpty(path.join(rd, "escalate.md")) || dirty(wt) || head(wt) !== before) break;
-      if (res.status === "timeout") return end("failed", `Reviewer ${letter} ran out of time in round ${round} (${orch.agentTimeout})`);
-      if (res.status === "error") return end("failed", `Reviewer ${letter} could not start: ${res.detail}. Log: ${res.logFile}`);
-      if (attempt === RESTARTS) return end("failed", `Reviewer ${letter} stopped without a note ${RESTARTS + 1} times in round ${round}. Log: ${res.logFile}`);
+      st.restarts += 1;
+      st.lastRestart = `Reviewer ${letter} stopped without a note in round ${round} (${res.status}${res.detail ? `: ${res.detail}` : ""}). Log: ${res.logFile}`;
+      save();
     }
     seen.add(letter);
     if (nonEmpty(path.join(rd, "escalate.md"))) {
@@ -250,15 +269,18 @@ export async function runTask(ctx, task) {
     const prPath = path.join(td, "pr.md");
     if (prFor !== head(wt) || !nonEmpty(prPath)) {
       rmSync(prPath, { force: true });
-      await agent(ctx, orch.merger, {
-        name: `orch${run.run}-${task.id}-pr`,
+      for (let attempt = 0; !nonEmpty(prPath); attempt += 1) {
+        if (stopped()) return end("stopped");
+        if (attempt) await pause(RESTART_PAUSE_MS);
+        await agent(ctx, orch.merger, {
+        name: `orch${run.run}-${task.id}-pr-${attempt}`,
         title: `Orchestration ${task.id} PR`,
         cwd: td,
         profile: "analyst",
         addDirs: [wt],
         prompt: mergerPrompt({ task, briefPath, reportPath: path.join(rd, "report", "report.md"), diffStat: diffStat(wt, st.startBase), language: orch.prLanguage, humanizer: orch.humanizer, prPath }),
-      });
-      if (!nonEmpty(prPath)) writeFileSync(prPath, `# ${task.id}: ${task.title}\n\n${readIf(path.join(rd, "report", "report.md")) || task.goal}\n`);
+        });
+      }
       prFor = head(wt);
     }
     if (stopped()) return end("stopped");
