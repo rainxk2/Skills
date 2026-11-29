@@ -48,6 +48,8 @@ function checkAgent(spec, where, errors) {
 // A role names a model three ways: its short name ("sol"); the short name with this role's own
 // reasoning and Fast ({ "use": "sol", "effort": "medium", "fast": false }), so two roles on one model
 // can differ; or a whole model written inline. Returns the model for the role, or null.
+export const PERMISSIONS = ["read-only", "edit", "full", "auto"];
+
 export function resolveRole(ref, models, where, errors) {
   if (typeof ref === "string" || (ref && typeof ref === "object" && typeof ref.use === "string")) {
     const name = typeof ref === "string" ? ref : ref.use;
@@ -60,6 +62,11 @@ export function resolveRole(ref, models, where, errors) {
       if (ref.effort !== undefined) spec.effort = ref.effort || undefined;
       if (ref.fast !== undefined) spec.fast = ref.fast;
       if (spec.effort === undefined) delete spec.effort;
+      // The role's own permission: "read-only", "edit", "full", or "auto" (seats only: by mode).
+      if (ref.permission !== undefined && ref.permission !== "") {
+        if (!PERMISSIONS.includes(ref.permission)) errors.push(`${where}.permission must be one of ${PERMISSIONS.join(", ")}`);
+        else spec.permission = ref.permission;
+      }
     }
     return spec;
   }

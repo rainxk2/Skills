@@ -234,7 +234,7 @@ export async function checkOnce({ dir, kind, env = process.env, log = () => {} }
     const work = path.join(dir, "watcher");
     const answerPath = path.join(work, "answer.json");
     rmSync(answerPath, { force: true });
-    await runAgent(spec, { launcher: config.launcher, name: `${WATCHER}-${Date.now()}`, title: `Watcher ${path.basename(dir)}`, label: `watch-${path.basename(dir)}`, cwd: work, profile: "analyst", timeoutMs: null, prompt: hangPrompt({ agents, answerPath }), env, registry: null });
+    await runAgent(spec, { launcher: config.launcher, name: `${WATCHER}-${Date.now()}`, title: `Watcher ${path.basename(dir)}`, label: `watch-${path.basename(dir)}`, cwd: work, profile: "analyst", permission: "full", timeoutMs: null, prompt: hangPrompt({ agents, answerPath }), env, registry: null });
     const verdicts = readJson(answerPath);
     for (const v of Array.isArray(verdicts) ? verdicts : []) {
       const a = agents.find((x) => x.name === v?.name);

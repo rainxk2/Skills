@@ -288,6 +288,9 @@ async function runMember(ctx, seat) {
       cwd,
       addDirs: [run.repo, dir],
       profile: isResearch(run) ? "researcher" : "analyst",
+      // "auto" (the panel's Automatic): read-only for a decision, full access for research.
+      permission: "auto",
+      autoPermission: isResearch(run) ? "full" : "read-only",
       prompt,
       timeoutMs: null,
     });
@@ -339,6 +342,7 @@ async function checkHandoff(ctx, seat) {
       await runAgent(cfg.checker, {
         launcher: cfg.launcher,
         name: `j${pad(run.judgement)}-r${n}-${seat}-check-${attempt}`,
+        permission: "read-only",
         title: `Committee j${pad(run.judgement)} check ${seat.toUpperCase()} R${n}`,
         label: `j${pad(run.judgement)}`,
         cwd: seatDir(dir, n, seat),
@@ -635,6 +639,7 @@ async function runWriter(dir, run, cfg, feedback) {
     await runAgent(cfg.writer, {
       launcher: cfg.launcher,
       name: `j${pad(run.judgement)}-writer-${run.writing.tries}-${attempt}`,
+      permission: "full",
       title: `Committee j${pad(run.judgement)} writer`,
       label: `j${pad(run.judgement)}`,
       cwd: writingDir(dir),
