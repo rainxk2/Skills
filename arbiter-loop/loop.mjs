@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The Arbiter Loop runner. The Arbiter (the chat where /arbiter-loop was typed) calls it between
-// Committee judgements. It hands the agreed plan items to a fresh Orchestrator (the
+// Committee judgements. It hands the whole verdict to a fresh Orchestrator (the
 // orchestration.orchestrator model), waits for the run, and opens another judgement only when the
 // Orchestrator writes down a question for the Committee.
 //
@@ -13,11 +13,11 @@
 //
 // Add --json to any command for a machine-readable answer.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseVerdict, planStatus, readIfExists } from "../committee/lib/checks.mjs";
+import { parseVerdict, readIfExists, verdictPlan } from "../committee/lib/checks.mjs";
 import { FAMILIES, expandHome, loadConfig, resolveRole } from "../committee/lib/config.mjs";
 import { agentLines, killAll, killTree, listAgents, restartAgent, runAgent, trackStarts } from "../committee/lib/launch.mjs";
 import { alive, pad } from "../committee/lib/state.mjs";
@@ -96,7 +96,6 @@ export function loopsRoot(loop, env = process.env) {
 const loopFile = (dir) => path.join(dir, "loop.json");
 const registryDir = (dir) => path.join(dir, "agents");
 const loadLoopState = (dir) => (existsSync(loopFile(dir)) ? JSON.parse(readFileSync(loopFile(dir), "utf8")) : null);
-const waitingPath = (dir) => path.join(dir, "waiting.md");
 const passDir = (dir, i) => path.join(dir, `pass-${i + 1}`);
 const questionPath = (dir, i) => path.join(passDir(dir, i), "question.md");
 
@@ -148,7 +147,7 @@ function startJudgement(dir, state) {
   const n = state.steps.length + 1;
   const made = runner(COMMITTEE, ["new", "--repo", state.repo, "--arbiter", state.arbiter, "--title", `${state.title} (loop ${pad(state.loop)}, judgement ${n})`, "--loop", dir]);
   if (!made.ok) return { refused: made };
-  const step = { judgement: made.dir, verdict: null, build: [], waiting: [], run: null, outcome: null, question: null };
+  const step = { judgement: made.dir, verdict: null, items: [], run: null, outcome: null, question: null };
   state.steps.push(step);
   saveLoop(dir, state);
   return { step, next: made.next };
@@ -189,40 +188,29 @@ function end(dir, state, reason) {
   state.ended = reason;
   saveLoop(dir, state);
   const lines = [`Loop ${state.loop} ended: ${reason}.`, ...summary(dir, state)];
-  const waiting = existsSync(waitingPath(dir));
-  return answer(true, lines, `tell the user how the Loop ended: every PR in the outcome files, and ${waiting ? `what waits for them in ${waitingPath(dir)}` : "that nothing waits for them"}.`, { ended: reason });
+  return answer(true, lines, "tell the user how the Loop ended: each judgement's result and every PR in the outcome files, and any question that waits for them.", { ended: reason });
 }
 
 function summary(dir, state) {
   return state.steps.map((st, i) => {
-    const built = st.run ? ` Built items ${st.build.join(", ")} in ${st.run} (${st.outcome || "not finished"}).` : "";
-    const waits = st.waiting.length ? ` Waiting on the user: items ${st.waiting.join(", ")}.` : "";
+    const built = st.run ? ` Handed to Orchestration run ${st.run} (${st.outcome || "not finished"}).` : "";
     const q = st.question ? ` Asked the Committee: ${st.question}.` : "";
-    return `- Judgement ${i + 1} (${st.judgement}): ${st.verdict || "not finished"}.${built}${waits}${q}`;
+    return `- Judgement ${i + 1} (${st.judgement}): ${st.verdict || "not finished"}.${built}${q}`;
   });
-}
-
-// What the user gets to decide: the waiting items, the items the audit held, a question past the cap.
-function addWaiting(dir, title, lines) {
-  if (!lines.length) return;
-  const head = existsSync(waitingPath(dir)) ? "" : "# Waiting on you\n\nThe Loop did not build these. Each needs your answer.\n";
-  appendFileSync(waitingPath(dir), `${head}\n## ${title}\n\n${lines.join("\n")}\n`);
 }
 
 const keptBranch = (judgementDir) => (/built and reviewed on branch (\S+), which is kept/.exec(readIfExists(path.join(judgementDir, "evidence-run", "test.md")) || "") || [])[1] || null;
 
-function requestText(step, plan, verdictPath) {
+// The Orchestrator gets the whole verdict: every plan item, the claims and the audit, unfiltered.
+function requestText(step, runDir) {
   const branch = keptBranch(step.judgement);
   return [
     "# Request from the Arbiter Loop",
     "",
-    `A Committee judged this; its verdict is ${verdictPath}. Read it for the reasons and the evidence.`,
+    `A Committee judged this. Its whole verdict is copied to ${path.join(runDir, "verdict.md")}: the decision and its reasons, the plan (every item, agreed or waiting), the claims and the audit with each claim's rating. The judgement folder ${step.judgement} holds the round documents and both members' evidence; read them as you need.`,
     "",
-    "Build exactly these items from the verdict's plan, and nothing else:",
+    "Build the verdict's plan. Nothing is filtered out for you: weigh each item's audit ratings and the evidence yourself, and decide how to build it.",
     "",
-    ...plan.build.map((it) => `${it.n}. ${it.text}`),
-    "",
-    ...(plan.waiting.length || plan.held.length ? [`Do not build plan item ${[...plan.waiting, ...plan.held].map((it) => it.n).sort((a, b) => a - b).join(", ")}, not even partly: ${plan.waiting.length + plan.held.length === 1 ? "it waits" : "they wait"} for the user.`, ""] : []),
     ...(branch ? [`The Committee's evidence test needed code, which was built and reviewed on branch ${branch} (kept, never merged). Reuse it or start from scratch: your choice.`, ""] : []),
     "There is nobody to ask: decide anything left open yourself and write it into the plan.",
     "",
@@ -268,16 +256,15 @@ async function cmdNext() {
   const status = parsed.fields.status;
   step.verdict = status;
   if (["failed-procedural", "stopped"].includes(status)) return end(dir, state, `judgement ${i + 1} ended ${status}${parsed.fields.reason ? `: ${parsed.fields.reason}` : ""}`);
-  const plan = planStatus(parsed.body);
-  step.build = plan.build.map((it) => it.n);
-  step.waiting = [...plan.waiting, ...plan.held].map((it) => it.n).sort((a, b) => a - b);
-  addWaiting(dir, `Judgement ${i + 1}: ${verdictPath}`, [...plan.waiting.map((it) => `- Item ${it.n}: ${it.text}`), ...plan.held.map((it) => `- Item ${it.n}: ${it.text} Held by the audit: ${it.why}.`)]);
+  const items = (verdictPlan(parsed.body) || { items: [] }).items;
+  step.items = items.map((it) => it.n);
   saveLoop(dir, state);
-  if (!plan.build.length) return end(dir, state, `judgement ${i + 1} left nothing to build`);
+  if (!items.length) return end(dir, state, `judgement ${i + 1} left nothing to build`);
 
   const made = runner(ORCHESTRATE, ["new", "--repo", state.repo, "--family", s.loop.orchestrator.family, "--title", `${state.title} j${i + 1}`, ...(state.base ? ["--base", state.base] : [])]);
   if (!made.ok) return answer(false, ["Orchestration could not start:", ...made.lines], `${made.next || "ask the user to fix it."} Then run: ${cmdLine("next", dir)}`);
-  writeFileSync(path.join(made.dir, "request.md"), requestText(step, plan, verdictPath));
+  copyFileSync(verdictPath, path.join(made.dir, "verdict.md"));
+  writeFileSync(path.join(made.dir, "request.md"), requestText(step, made.dir));
   mkdirSync(passDir(dir, i), { recursive: true });
   step.run = made.dir;
   saveLoop(dir, state);
@@ -311,7 +298,7 @@ function runOnceLead(dir, state, i, s, n) {
     title: `Loop ${pad(state.loop)} Orchestrator ${i + 1}`,
     label: `loop${pad(state.loop)}`,
     cwd: step.run,
-    addDirs: [state.repo, dir],
+    addDirs: [state.repo, dir, step.judgement],
     profile: "orchestrator",
     prompt: orchestratorPrompt({ repo: state.repo, runDir: step.run, question: questionPath(dir, i) }),
     timeoutMs: null,
@@ -337,8 +324,7 @@ function afterRun(dir, state, i) {
   step.question = qPath;
   saveLoop(dir, state);
   if (state.steps.length >= state.maxJudgements) {
-    addWaiting(dir, `The Orchestrator's question after judgement ${i + 1}`, [`The Loop had already used its ${state.maxJudgements} judgements. The question (${qPath}):`, "", ...question.split("\n").map((l) => `> ${l}`)]);
-    return end(dir, state, `the Orchestrator asked the Committee a question, but the Loop had used its ${state.maxJudgements} judgements`);
+    return end(dir, state, `the Orchestrator asked the Committee a question, but the Loop had used its ${state.maxJudgements} judgements, so the question waits for the user: ${qPath}`);
   }
   const started = startJudgement(dir, state);
   if (started.refused) return end(dir, state, `the next judgement could not start: ${started.refused.lines.join(" ")}`);

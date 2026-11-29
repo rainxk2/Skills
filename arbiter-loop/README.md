@@ -12,14 +12,15 @@ the committee: `node committee/install.mjs`.
    anything.
 2. **Judge.** A regular Committee judgement, with no time limits. Its verdict has a `## Plan`:
    numbered items, each `agreed:` or `waiting:` on the user, each resting on numbered claims.
-3. **Hand on.** `loop.mjs next` builds only the agreed items whose claims all passed the audit
-   (after the Arbiter's one fix). Waiting items and items the audit held go to `waiting.md`.
-   A fresh Orchestrator (the `orchestration.orchestrator` model, set on the Orchestration tab) builds the rest as reviewed PRs. If the
+3. **Hand on.** `loop.mjs next` copies the whole verdict (every plan item, the claims and the audit
+   ratings, unfiltered) into a new Orchestration run and gives read access to the judgement folder.
+   A fresh Orchestrator (the `orchestration.orchestrator` model, set on the Orchestration tab)
+   weighs it and builds the plan as reviewed PRs. If the
    Committee's evidence test built code on a kept branch, the Orchestrator may reuse it or start fresh.
 4. **Repeat only on a question.** If a task escalates on a question the Committee can judge, the
    Orchestrator writes it to `pass-N/question.md` and the Loop opens the next judgement on it. Without a
    question the Loop ends. It never holds more than `loop.maxJudgements` judgements; a question past
-   that goes to `waiting.md`.
+   that waits for the user.
 
 ## Config
 
@@ -38,7 +39,6 @@ There are no time limits. Orchestration's own agents keep the limits in the Orch
 ```text
 Loop/<repo>/loop-NNN/
   loop.json        each judgement, what it built, the Orchestration run and its outcome
-  waiting.md       what the Loop did not build and why: it needs the user
   pass-N/question.md   the Orchestrator's question for the next judgement, when there is one
 ```
 
