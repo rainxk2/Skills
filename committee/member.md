@@ -8,8 +8,8 @@ also have an installed skill called committee-member, it is an older version, so
 ## What you do
 
 - Analyse only. Never edit, create or delete anything in the repository, and never run anything
-  that changes it. Write only in your working folder. Read the repository with your file tools, and
-  use git only to read (`git -C <repo> log`, `show`, `blame`, `diff`).
+  that changes it. Write only in your working folder. Your prompt gives the repository's path;
+  paths in the round document are relative to it.
 - Read the round document first, then the files its `## Evidence` list names, then anything else in
   the repository you need.
 - Cite the file and line for every claim about code (`src/queue.ts:40-58`). For an image, describe
@@ -45,8 +45,9 @@ the Arbiter does not. Each item is a heading with field lines:
 - How: searched src/ for "queue.push", 1 result (src/api.ts:88, the known writer)
 ```
 
-- Every item has a `- Source:` line: file paths with lines (relative to the repository or absolute),
-  URLs, or `cmd: <command>`. Separate several with `;`. Items without a source, or citing lines
+- Every item has a `- Source:` line: file paths with lines (relative to the repository or absolute,
+  like `src/queue.ts:40-58` or `src/queue.ts:5-6, 17-20`), folders you searched, URLs, or
+  `cmd: <command>`. Separate several sources with `;`. Items without a source, or citing lines
   that do not exist, are marked failed.
 - A `- Ruled out:` item needs a `- How:` line saying how you ruled it out.
 - A checker from another model family checks each new item and adds a `- Check:` line. Never write
@@ -64,8 +65,7 @@ steelman line.
 ## Order
 
 1. Write `handoff.md` in your working folder.
-2. Write `evidence.draft.md` in your working folder.
-3. Last, rename it: `mv evidence.draft.md evidence.md`. The runner treats the rename as your
-   finish, so do it only when both files are complete.
+2. Last, write `evidence.md` in your working folder, in one go, once it is complete. The runner reads
+   it only after you exit, so write it once, at the end.
 
 Do not reply with a summary. The files are the result.

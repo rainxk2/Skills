@@ -145,6 +145,7 @@ async function runMember(ctx, seat) {
     judgement: run.judgement,
     round: n,
     rulesPath: MEMBER_RULES,
+    repo: run.repo,
     docPath: path.join(roundDir(dir, n), "document.md"),
     cwd,
     handoffPath: prevHandoff && existsSync(prevHandoff) ? prevHandoff : null,
@@ -154,7 +155,6 @@ async function runMember(ctx, seat) {
   });
   const s = st.seats[seat];
   while (!done()) {
-    rmSync(path.join(cwd, "evidence.draft.md"), { force: true });
     const res = await runAgent(spec, {
       launcher: cfg.launcher,
       name: `j${pad(run.judgement)}-r${n}-${seat}-${s.restarts}`,
@@ -171,6 +171,11 @@ async function runMember(ctx, seat) {
     });
     if (done()) break;
     s.log = res.logFile;
+    // `stop` marks run.json on disk; never restart a member it killed.
+    if (loadRun(dir)?.stopped) {
+      run.stopped = true;
+      return (s.state = "stopped");
+    }
     if (res.status === "timeout") return (s.state = "timeout");
     if (res.status === "error" && /not found|not supported/.test(res.detail || "")) {
       s.detail = res.detail;
@@ -179,7 +184,6 @@ async function runMember(ctx, seat) {
     if (s.restarts >= RESTARTS) return (s.state = "failed");
     s.restarts += 1;
   }
-  rmSync(path.join(cwd, "evidence.draft.md"), { force: true });
   s.state = "done";
   s.at = new Date().toISOString();
   return s.state;
@@ -202,7 +206,7 @@ async function checkHandoff(ctx, seat) {
       item.check = marks.get(item.key);
       continue;
     }
-    const problem = checkCitations(item, { repo: run.repo, dir });
+    const problem = checkCitations(item, { repo: run.repo, dir, cwd: seatDir(dir, n, seat) });
     item.check = problem ? `failed R${n} (runner): ${problem}` : null;
     if (problem) failed += 1;
     else fresh.push(item);
@@ -237,7 +241,7 @@ async function checkHandoff(ctx, seat) {
       else if (a.result === "failed") item.check = `failed R${n}: ${reason || "the checker found it wrong"}`;
       else {
         const real = (a.quotes || []).some((q) => {
-          const f = q && q.file && resolveFile(String(q.file), { repo: run.repo, dir });
+          const f = q && q.file && resolveFile(String(q.file), { repo: run.repo, dir, cwd: seatDir(dir, n, seat) });
           return f && quoteIsReal(q.text, [readFileSync(f, "utf8")]);
         });
         item.check = real ? `verified R${n}: ${reason}` : `failed R${n}: the checker's quotes were not found in the files it named`;
@@ -278,6 +282,7 @@ async function cmdRound() {
   try {
     await Promise.all(SEATS.map((seat) => (st.seats[seat].state === "done" ? null : runMember(ctx, seat))));
     saveRun(dir, run);
+    if (run.stopped) return answer(false, [`Round ${n} was stopped.`], `write verdict.md with status stopped and a reason: line, then run: ${cmdLine("finish", dir)}`);
     const bad = SEATS.filter((s) => st.seats[s].state !== "done");
     if (bad.length) {
       const lines = bad.map((s) => {
@@ -385,12 +390,14 @@ function cmdStatus() {
 function cmdStop() {
   const { dir, run } = judgement();
   if (!dir) return;
-  for (const pid of run.agents || []) killTree(pid);
-  if (run.lock && run.lock.pid !== process.pid) killTree(run.lock.pid);
+  // Mark first, then stop the runner, then its agents, so nothing is restarted in between.
+  const { lock, agents = [] } = run;
+  run.stopped = true;
   delete run.lock;
   run.agents = [];
-  run.stopped = true;
   saveRun(dir, run);
+  if (lock && lock.pid !== process.pid) killTree(lock.pid);
+  for (const pid of agents) killTree(pid);
   return answer(true, ["Every agent of this judgement was stopped."], `write verdict.md with status stopped and a reason: line, then run: ${cmdLine("finish", dir)}`);
 }
 

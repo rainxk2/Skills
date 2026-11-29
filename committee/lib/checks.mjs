@@ -17,18 +17,18 @@ const isFile = (p) => {
 
 // A path in a document may be absolute, relative to the judged repository, or relative to the
 // judgement folder. Returns the first that exists, or null.
-export function resolveFile(p, { repo, dir }) {
+export function resolveFile(p, { repo, dir, cwd }) {
   const clean = p.trim().replace(/^`|`$/g, "");
   if (!clean) return null;
   if (path.isAbsolute(clean)) return isFile(clean) ? clean : null;
-  for (const base of [repo, dir].filter(Boolean)) {
+  for (const base of [repo, cwd, dir].filter(Boolean)) {
     const full = path.resolve(base, clean);
     if (isFile(full)) return full;
   }
   return null;
 }
 
-function resolveDir(p, { repo, dir }) {
+function resolveDir(p, { repo, dir, cwd }) {
   const clean = p.trim().replace(/^`|`$/g, "");
   if (!clean) return null;
   const isDir = (x) => {
@@ -39,16 +39,23 @@ function resolveDir(p, { repo, dir }) {
     }
   };
   if (path.isAbsolute(clean)) return isDir(clean) ? clean : null;
-  return [repo, dir].filter(Boolean).map((b) => path.resolve(b, clean)).find(isDir) || null;
+  return [repo, cwd, dir].filter(Boolean).map((b) => path.resolve(b, clean)).find(isDir) || null;
 }
 
 // "src/a.ts:12-30", "src/a.ts:L12", "src/a.ts#L12-L30" or a bare path. Windows drive letters keep
 // their colon because only digits may follow the separator.
+// Several ranges are allowed after a colon ("src/a.ts:5-6, 17-18"); start and end span all of them.
 export function splitLines(ref) {
-  const m = /^(.*?)(?::L?(\d+)(?:\s*-\s*L?(\d+))?|#L(\d+)(?:-L?(\d+))?)?$/.exec(ref.trim());
-  const start = Number(m[2] || m[4]) || null;
-  const end = Number(m[3] || m[5]) || start;
-  return { file: m[1], start, end };
+  const text = ref.trim();
+  const hash = /^(.*?)#L(\d+)(?:-L?(\d+))?$/.exec(text);
+  if (hash) return { file: hash[1], start: Number(hash[2]), end: Number(hash[3] || hash[2]), ranges: [[Number(hash[2]), Number(hash[3] || hash[2])]] };
+  const m = /^(.*?):((?:L?\d+(?:\s*-\s*L?\d+)?)(?:\s*,\s*L?\d+(?:\s*-\s*L?\d+)?)*)$/.exec(text);
+  if (!m) return { file: text, start: null, end: null, ranges: [] };
+  const ranges = m[2].split(/\s*,\s*/).map((r) => {
+    const [a, b] = r.replace(/L/g, "").split(/\s*-\s*/).map(Number);
+    return [a, b || a];
+  });
+  return { file: m[1], start: Math.min(...ranges.map((r) => r[0])), end: Math.max(...ranges.map((r) => r[1])), ranges };
 }
 
 function lineCount(file) {
@@ -111,14 +118,14 @@ export function checkCitations(item, ctx) {
   for (const raw of item.sources) {
     const src = raw.replace(/^`|`$/g, "");
     if (/^https?:\/\//i.test(src) || /^cmd\s*:/i.test(src)) continue;
-    const { file, start, end } = splitLines(src);
+    const { file, start, ranges } = splitLines(src);
     // A folder is a fair source for a search ("searched src/ for X"), but it has no lines.
     if (!start && resolveDir(file, ctx)) continue;
     const full = resolveFile(file, ctx);
     if (!full) return `cited file not found: ${file}`;
     if (start) {
       const n = lineCount(full);
-      if (start < 1 || end < start || end > n) return `cited lines ${start}-${end} are outside ${path.basename(full)} (${n} lines)`;
+      for (const [a, b] of ranges) if (a < 1 || b < a || b > n) return `cited lines ${a}-${b} are outside ${path.basename(full)} (${n} lines)`;
     }
   }
   return null;

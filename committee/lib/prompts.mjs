@@ -2,12 +2,13 @@
 // the other roles are small enough that the whole job fits here.
 const list = (lines) => lines.filter(Boolean).join("\n");
 
-export function memberPrompt({ seat, judgement, round, rulesPath, docPath, cwd, handoffPath, bonus, testPath, outputPath }) {
+export function memberPrompt({ seat, judgement, round, rulesPath, repo, docPath, cwd, handoffPath, bonus, testPath, outputPath }) {
   return list([
     "Role: committee member",
     `You are committee member ${seat.toUpperCase()} in judgement ${judgement}, round ${round}.`,
     `- Your rules (read them first and follow them exactly; ignore any installed skill called committee-member): ${rulesPath}`,
     "",
+    `- Repository (read it, never edit it): ${repo}. Paths in the round document are relative to it.`,
     `- Round document (read it next): ${docPath}`,
     `- Your working folder: ${cwd}. Write only here.`,
     handoffPath
@@ -15,7 +16,7 @@ export function memberPrompt({ seat, judgement, round, rulesPath, docPath, cwd, 
       : "- There is no handoff for you: start from the round document.",
     bonus ? `- This is the extra round after the evidence run. The test is in ${testPath} and its raw output in ${outputPath}.` : "",
     "",
-    "Write, in this order: handoff.md, then evidence.draft.md. Your very last step is to rename evidence.draft.md to evidence.md (run `mv evidence.draft.md evidence.md` in your working folder). Do not reply with a summary: the files are the result.",
+    "Write handoff.md first. Your very last step is writing evidence.md, in one go, once it is complete. Do not reply with a summary: the files are the result.",
   ]);
 }
 

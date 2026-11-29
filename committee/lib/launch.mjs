@@ -70,13 +70,12 @@ function cliArgs(spec, { profile, cwd, addDirs }) {
     const args = ["-p", "--model", spec.model, "--no-session-persistence"];
     if (spec.effort) args.push("--effort", spec.effort);
     if (profile === "tester") {
-      args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash");
+      args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash", "PowerShell");
     } else {
       args.push(
         "--permission-mode", "dontAsk",
-        "--allowedTools", "Read", "Grep", "Glob", "Edit(./**)", "Write(./**)",
-        "Bash(mv evidence.draft.md evidence.md)",
-        ...["log", "show", "blame", "diff"].flatMap((g) => [`Bash(git ${g} *)`, `Bash(git -C * ${g} *)`]),
+        // Edit rules also cover Write. No shell: members only read and write files.
+        "--allowedTools", "Read", "Grep", "Glob", "Edit(./**)",
       );
     }
     for (const d of addDirs) args.push("--add-dir", d);
