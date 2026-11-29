@@ -99,6 +99,13 @@ Each model has:
 
 Check the model names against what your `claude` and `codex` accept before the first judgement.
 
+When a Codex agent on a subscription sign-in stops with "You've hit your usage limit", the runner
+redeems one of that account's banked usage resets (through `codex app-server`, in the model's
+`home`) and restarts the agent, without asking. A reset only applies while a usage window is below
+80% remaining, so a run that stopped for another reason spends nothing. The app-server methods are
+not a public API (checked on codex-cli 0.172.0); if a Codex update renames them, the reset fails and
+the agent restarts as for any crash. The code is `lib/reset.mjs`.
+
 ## How a judgement runs
 
 1. **Questions.** The Arbiter asks you whatever would change the analysis, then runs
