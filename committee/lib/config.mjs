@@ -87,6 +87,8 @@ export function loadConfig(env = process.env) {
     // this skill when it is set (a humanizer, so the report does not read as machine-written).
     writer: null,
     humanizerSkill: "",
+    // Research mode: the language of the final report, "english" or "korean".
+    reportLanguage: "english",
     // The Research mode switch in the Arbiter panel. Off: every judgement is a decision.
     researchMode: false,
     ...raw,
@@ -129,6 +131,7 @@ export function loadConfig(env = process.env) {
     config.writer = pick(config.writer, "writer");
     roles.push([config.writer, "writer", writerNamed]);
   } else config.writer = null;
+  if (!["english", "korean"].includes(config.reportLanguage)) errors.push('reportLanguage must be "english" or "korean"');
   if (typeof config.humanizerSkill !== "string" || (config.humanizerSkill && !/^[\w:.-]+$/.test(config.humanizerSkill))) errors.push("humanizerSkill must be empty or a skill name (letters, digits, _ : . -)");
   if (config.launcher === "paseo") {
     for (const [spec, where] of roles) if (spec && spec.fast) errors.push(`${where}: fast mode works only with the cli launcher`);

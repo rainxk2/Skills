@@ -58,8 +58,9 @@ does not know which model sits in which seat. Set `COMMITTEE_CONFIG` to use anot
 | `auditor`       |                    | Audits the verdict. Any model; use a strong one. A model from another company than the Arbiter tends to catch more, but nothing requires it. |
 | `tester`        |                    | Prepares the evidence-run test in a throwaway copy of the repository.                                    |
 | `researchMode` | `false`           | The Research mode switch in the Arbiter panel. On: `/committee` runs research mode (section 8 of the skill); off: a decision. The Loop always runs decisions. |
-| `writer`        | `null`             | Research mode: polishes the final report and writes its Korean version. Any family. Research mode needs it. |
-| `humanizerSkill` | `""`              | Research mode: a skill the Writer uses so the report does not read as machine-written. Empty: none.       |
+| `writer`        | `null`             | Research mode: polishes the final report, or writes it in Korean. Any family. Research mode needs it. |
+| `reportLanguage` | `"english"`       | Research mode: the language of the final report, `"english"` or `"korean"`. A judgement keeps the language it started with. |
+| `humanizerSkill` | `""`              | Research mode: the skill the Writer uses for a Korean report (for example `k-humanizer`), so it reads as natural Korean. Empty: none. |
 
 A role names a model from `models`, so switching a seat is a one-word change:
 
@@ -189,16 +190,15 @@ the audit, and changes the rest:
    recommendation, with detail graphs for it only), Claims, then the Tested environment the runner
    adds (machine, versions, anything installed system-wide) and the Audit. The Arbiter makes the
    graphs from the recorded numbers only.
-5. **The Writer** polishes it (with `humanizerSkill`, when set) and writes a Korean version with
-   technical terms in English. The runner checks that every number, citation and figure survived,
-   then the Arbiter compares the drafts with its own report and sends them back (`finish --revise`)
+5. **The Writer** writes the report in the chosen language: English (polished) or Korean (with
+   `humanizerSkill`, when set, and technical terms in English). The runner checks that every
+   number, citation and figure survived, then the Arbiter compares the draft with its own report and sends them back (`finish --revise`)
    until no fact changed (`finish --approve`). After 3 drafts that still change facts, the
    Arbiter's own version ships, unpolished, with a note.
 6. **The folder.** The runner builds `research-NNN-<title>/` in the folder you started from:
 
    ```text
-   report.md, report.docx, report.pdf          English (Word to edit, PDF to share)
-   report.ko.md, report.ko.docx, report.ko.pdf Korean
+   report.md, report.docx, report.pdf          in the chosen language (Word to edit, PDF to share)
    figures/                                    the graphs in the report
    work/f1-score-47.1_accuracy-88__r2-<method>/  one folder per attempt, by score, round and method:
        report.md, code/, proof/, figures/, runs/  everything it tried, winner or not
