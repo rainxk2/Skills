@@ -33,10 +33,17 @@ Rules that hold the whole time:
 ## 0. Decision or research
 
 There are two modes. Sections 1 to 7 describe a **decision**: the user has a plan or a question
-about a repository and wants it judged. Use **research** mode (section 8) when the user asks for
-research, or wants an open question investigated: finding and comparing options, trying several
-methodologies, measuring which one works best. If you cannot tell which the user wants, ask with
-your other questions.
+about a repository and wants it judged. Section 8 describes **research** mode: an open question
+investigated by finding and comparing options and measuring which works best.
+
+The user picks the mode with the **Research mode** switch in the Arbiter panel, never by wording.
+Before anything else, run:
+
+```text
+node <skill>/committee.mjs mode
+```
+
+and follow its `next:` line. Do not guess the mode from the request, and do not pass `--mode`.
 
 ## 1. Ask, then start
 
@@ -263,13 +270,14 @@ and official benchmarks; never forums, social media, blogs or a tool maker's own
 browse the web, install what they need and run experiments on this computer, unattended. You
 still never research or run anything yourself, apart from the plotting script in step 5.
 
-1. **Ask, then start.** Ask your questions as in section 1, then start with `--mode research`.
+1. **Ask, then start.** Ask your questions as in section 1, then start the same way as a decision;
+   the runner reads the switch.
    `--repo` is optional: give it when the question is about a folder, otherwise leave it out. The
    report is copied at the end to the folder you run `new` from, so run it from the folder the user
    started you in.
 
    ```text
-   node <skill>/committee.mjs new --mode research --arbiter claude --title "<short title>"
+   node <skill>/committee.mjs new --arbiter claude --title "<short title>"
    ```
 
    Research mode has **no round limit**.

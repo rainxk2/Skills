@@ -68,6 +68,8 @@ export function loadConfig(env = process.env) {
     // this skill when it is set (a humanizer, so the report does not read as machine-written).
     writer: null,
     humanizerSkill: "",
+    // The Research mode switch in the Arbiter panel. Off: every judgement is a decision.
+    researchMode: false,
     ...raw,
   };
   const errors = [];
@@ -113,6 +115,7 @@ export function loadConfig(env = process.env) {
   if (!LAUNCHERS.includes(config.launcher)) errors.push(`launcher must be one of ${LAUNCHERS.join(", ")}`);
   if (!Number.isInteger(config.maxRounds) || config.maxRounds < 3 || config.maxRounds > 10) errors.push("maxRounds must be a whole number from 3 to 10");
   if (typeof config.assumeGrowth !== "boolean") errors.push("assumeGrowth must be true or false");
+  if (typeof config.researchMode !== "boolean") errors.push("researchMode must be true or false");
   const bp = config.browserProfiles;
   if (!bp || typeof bp !== "object" || ["c1", "c2"].some((k) => typeof bp[k] !== "string" || !bp[k].trim())) errors.push('browserProfiles must name an ego lite Profile for each seat: { "c1": "...", "c2": "..." }');
   else if (bp.c1 === bp.c2) errors.push("browserProfiles.c1 and browserProfiles.c2 must be different Profiles, so the members share nothing");

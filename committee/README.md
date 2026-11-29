@@ -57,6 +57,7 @@ does not know which model sits in which seat. Set `COMMITTEE_CONFIG` to use anot
 | `checker`       |                    | Checks each seat's handoff notes, and reads the evidence-run output. Any model.                         |
 | `auditor`       |                    | Audits the verdict. Any model; use a strong one. A model from another company than the Arbiter tends to catch more, but nothing requires it. |
 | `tester`        |                    | Prepares the evidence-run test in a throwaway copy of the repository.                                    |
+| `researchMode` | `false`           | The Research mode switch in the Arbiter panel. On: `/committee` runs research mode (section 8 of the skill); off: a decision. The Loop always runs decisions. |
 | `writer`        | `null`             | Research mode: polishes the final report and writes its Korean version. Any family. Research mode needs it. |
 | `humanizerSkill` | `""`              | Research mode: a skill the Writer uses so the report does not read as machine-written. Empty: none.       |
 
@@ -293,7 +294,8 @@ The Arbiter calls these; you can too. Every answer ends with a `next:` line. Add
 machine-readable output.
 
 ```sh
-node committee.mjs new    --repo <path> --arbiter claude|codex [--title <text>] [--mode research] [--out <folder>]
+node committee.mjs mode                     # decision or research, from the panel's Research mode switch
+node committee.mjs new    --repo <path> --arbiter claude|codex [--title <text>] [--out <folder>]
 node committee.mjs round  --dir <judgement folder> --round N --improved yes|no   (research, from round 3)
 node committee.mjs round  --dir <judgement folder> [--round N] [--timeout 90m]
 node committee.mjs finish --dir <judgement folder> [--revise | --approve]   (research: the Writer loop)

@@ -2,7 +2,8 @@
 // The Committee runner. The Arbiter (the chat where /committee was typed) calls it; it starts every
 // other agent, runs the checks that need no model, and ends each answer with one `next:` line.
 //
-//   node committee.mjs new    --repo <path> --arbiter claude|codex [--title <text>] [--mode research]
+//   node committee.mjs mode                       (decision or research: the user's switch in the panel)
+//   node committee.mjs new    --repo <path> --arbiter claude|codex [--title <text>]
 //   node committee.mjs round  ... --improved yes|no   (research, from round 3: did the last round improve?)
 //   node committee.mjs round  --dir <judgement folder> [--round N] [--timeout 90m]
 //   node committee.mjs finish --dir <judgement folder> [--revise | --approve]   (research: the Writer loop)
@@ -108,10 +109,23 @@ function repoChanges(repo) {
 
 // ---- new --------------------------------------------------------------------------------------
 
+// The user picks the mode with the Research mode switch in the Arbiter panel (researchMode in the
+// config). The Loop always runs decisions. --mode still overrides, for the tests.
+const modeOf = (cfg) => opt("mode") || (opt("loop") ? "decision" : cfg.researchMode ? "research" : "decision");
+
+function cmdMode() {
+  const cfg = config();
+  if (!cfg) return;
+  const mode = modeOf(cfg);
+  if (mode === "research")
+    return answer(true, ["Research mode is on (the user's switch in the Arbiter panel)."], cfg.writer ? "run this judgement in research mode: committee skill section 8." : "research mode needs a Writer: ask the user to choose one in the Arbiter panel (Committee tab, Writer card) before you start. Do not open the config yourself.");
+  return answer(true, ["Research mode is off: this is a decision."], "run this judgement as a decision: committee skill sections 1 to 7.");
+}
+
 function cmdNew() {
   const cfg = config();
   if (!cfg) return;
-  const mode = opt("mode") || "decision";
+  const mode = modeOf(cfg);
   if (!["decision", "research"].includes(mode)) return answer(false, ["--mode must be decision or research."], "run new again with --mode research, or leave --mode out for a decision.");
   // A research question may not be about any repository: the folder defaults to where it was started.
   const repo = path.resolve(opt("repo") || (mode === "research" ? process.cwd() : ""));
@@ -807,7 +821,7 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
   });
 }
 
-const commands = { new: cmdNew, round: cmdRound, finish: cmdFinish, status: cmdStatus, stop: cmdStop, exp: cmdExp };
+const commands = { mode: cmdMode, new: cmdNew, round: cmdRound, finish: cmdFinish, status: cmdStatus, stop: cmdStop, exp: cmdExp };
 if (!commands[command]) {
   process.stdout.write(readFileSync(SELF, "utf8").split("\n").slice(1, 13).map((l) => l.replace(/^\/\/ ?/, "")).join("\n") + "\n");
   process.exitCode = 2;
