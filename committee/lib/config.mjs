@@ -80,8 +80,6 @@ export function loadConfig(env = process.env) {
     launcher: "cli",
     maxRounds: 5,
     assumeGrowth: true,
-    memberTimeout: "45m",
-    testTimeout: "10m",
     judgementsDir: null,
     // One ego lite Profile per seat, so the two members never share cookies or tabs.
     browserProfiles: { c1: "Committee Seat 1", c2: "Committee Seat 2" },
@@ -136,13 +134,9 @@ export function loadConfig(env = process.env) {
   const bp = config.browserProfiles;
   if (!bp || typeof bp !== "object" || ["c1", "c2"].some((k) => typeof bp[k] !== "string" || !bp[k].trim())) errors.push('browserProfiles must name an ego lite Profile for each seat: { "c1": "...", "c2": "..." }');
   else if (bp.c1 === bp.c2) errors.push("browserProfiles.c1 and browserProfiles.c2 must be different Profiles, so the members share nothing");
-  for (const key of ["memberTimeout", "testTimeout"]) {
-    try {
-      parseDuration(config[key]);
-    } catch (e) {
-      errors.push(`${key}: ${e.message}`);
-    }
-  }
+  // There are no time limits: an older config's memberTimeout and testTimeout are ignored.
+  delete config.memberTimeout;
+  delete config.testTimeout;
   // A role that names a model was checked under models.<name>; only inline ones are checked here.
   for (const [spec, where, named] of roles) if (!named) checkAgent(spec, where, errors);
   return errors.length ? { ok: false, file, errors } : { ok: true, file, config };

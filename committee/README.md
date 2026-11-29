@@ -48,8 +48,6 @@ does not know which model sits in which seat. Set `COMMITTEE_CONFIG` to use anot
 | `launcher`      | `cli`              | `cli` runs `claude -p` and `codex exec` directly. `paseo` runs every agent as a Paseo agent.             |
 | `maxRounds`     | `5`                | Round limit for decisions, 3 to 10. The extra round after an evidence run does not count. Research mode has no round limit. |
 | `assumeGrowth`  | `true`             | Tiebreak for "how to build it" disputes. On: the option open to change wins unless clearly overbuilt, then the simpler. Off: the simpler wins. |
-| `memberTimeout` | `45m`              | How long one member, checker or auditor may run. Research mode and Arbiter Loop judgements have no limit. |
-| `testTimeout`   | `10m`              | How long the evidence-run command may run. No limit in an Arbiter Loop judgement.                         |
 | `judgementsDir` | `~/Documents/Committee` | Where judgements are written. `COMMITTEE_JUDGEMENTS` also sets it.                                  |
 | `browserProfiles` | `{"c1": "Committee Seat 1", "c2": "Committee Seat 2"}` | Research mode: the ego lite Profile each seat browses in, one per seat. Keep them signed out of every site. |
 | `models`        |                    | Every model you can use, by a short name. The roles below pick from it. `cost` (optional) is a relative price: the settings screen lists models from most to least expensive. |
@@ -236,9 +234,9 @@ How the checks still hold:
   clearly contradicts its saved copy. They read pages only (Claude checkers get WebFetch, Codex
   checkers get network access in their sandbox) and still have no shell.
 
-**No time limit.** Research members, checkers, auditors and `exp` runs have no time limit, because
-experiments can take hours. `round --timeout` and `exp --timeout` still set one when you want it.
-`memberTimeout` applies to decision judgements only.
+**No time limit.** No agent and no evidence test has a time limit. A crashed agent is started again
+every time; the Arbiter reads `agents` and restarts one it judges hung. `exp --timeout` still sets
+a limit on a member's own experiment when the member wants one.
 
 ### Browsing with ego lite
 
@@ -298,10 +296,12 @@ machine-readable output.
 node committee.mjs mode                     # decision or research, from the panel's Research mode switch
 node committee.mjs new    --repo <path> --arbiter claude|codex [--title <text>] [--out <folder>]
 node committee.mjs round  --dir <judgement folder> --round N --improved yes|no   (research, from round 3)
-node committee.mjs round  --dir <judgement folder> [--round N] [--timeout 90m]
+node committee.mjs round  --dir <judgement folder> [--round N]
 node committee.mjs finish --dir <judgement folder> [--revise | --approve]   (research: the Writer loop)
 node committee.mjs status --dir <judgement folder>
 node committee.mjs stop   --dir <judgement folder>
+node committee.mjs agents --dir <judgement folder>                    # the agents running now
+node committee.mjs restart --dir <judgement folder> --agent <name>    # restart one judged hung
 node committee.mjs exp    --dir <judgement folder> --seat c1|c2 --name <slug> [--timeout 30m] [--cwd <folder>] -- <command>
 ```
 

@@ -22,6 +22,9 @@ const question = grab(/write it to (.*question\.md):/);
 const request = readFileSync(path.join(runDir, "request.md"), "utf8");
 appendFileSync(process.env.FAKE_LOG, JSON.stringify({ family, role, args, request, runDir, question }) + "\n");
 const pass = Number(/pass-(\d+)/.exec(question)[1]);
-if ((scenario.leadCrashes || []).includes(pass)) process.exit(1);
+if ((scenario.leadCrashes || []).includes(pass) && !existsSync(path.join(runDir, "crashed-once"))) {
+  writeFileSync(path.join(runDir, "crashed-once"), "");
+  process.exit(1);
+}
 if ((scenario.askAfter || []).includes(pass)) writeFileSync(question, "Should the cap be per queue or global?\n\nThe worker reads one queue (src/worker.js).\n");
 writeFileSync(path.join(runDir, "outcome.md"), `# Orchestration run\n\nstatus: shipped\n\n- T001 Build it: merged (https://github.com/test/repo/pull/${pass})\n`);

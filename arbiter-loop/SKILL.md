@@ -56,8 +56,13 @@ node <skill>/loop.mjs next --dir <loop folder>
 
 - It reads the verdict. A `failed-procedural` or `stopped` verdict, or a plan with nothing to
   build, ends the Loop.
-- Otherwise it starts an Orchestration run for the agreed items, led by a fresh agent, and returns
-  when the run has finished. This can take hours; let it run. There is no time limit.
+- Otherwise it starts an Orchestration run for the agreed items, led by a fresh Orchestrator, and
+  returns when the run has finished. This can take hours, and there is no time limit. Run `next`
+  in the background (as the committee skill says for rounds) and every few minutes run
+  `loop.mjs agents --dir <loop folder>`. If you judge the Orchestrator hung (its log has stopped
+  changing and nothing is still working), run `loop.mjs restart --dir <loop folder> --agent <name>`.
+  A crashed or restarted Orchestrator is started again and carries on the same run. Never end the
+  Loop because something crashed.
 - If the lead wrote down a question for the Committee, `next` opens the next judgement. Judge it
   the same way, from the question and the facts the lead gave, without asking the user anything.
   Then run `next` again.

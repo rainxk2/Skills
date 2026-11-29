@@ -2,8 +2,6 @@
   "launcher": "cli",
   "maxRounds": 5,
   "assumeGrowth": true,
-  "memberTimeout": "45m",
-  "testTimeout": "10m",
   "judgementsDir": null,
   "browserProfiles": { "c1": "Committee Seat 1", "c2": "Committee Seat 2" },
   "researchMode": false,

@@ -97,7 +97,8 @@ if (role === "committee member") {
   writeFileSync(path.join(cwd, "handoff.md"), bom ? body.replace(/\n/g, "\r\n") : body);
   const view = seat === "c1" ? "keeping the queue in memory because only the worker reads it" : "moving the queue to SQLite because messages may be lost";
   if (!grab(/Repository \(read it, never edit it\): (.*?)\. Paths/)) process.exit(5);
-  if (!(scenario.noEvidence || []).includes(key)) writeFileSync(path.join(cwd, "evidence.md"), `# Evidence ${seat} round ${round}\n\n${seat.toUpperCase()} recommends ${view} (src/queue.js:1-3).\n`);
+  const skip = (scenario.noEvidence || []).includes(key) || nth(`no-evidence-${key}`) <= ((scenario.noEvidenceTimes || {})[key] || 0);
+  if (!skip) writeFileSync(path.join(cwd, "evidence.md"), `# Evidence ${seat} round ${round}\n\n${seat.toUpperCase()} recommends ${view} (src/queue.js:1-3).\n`);
   process.exit(0);
 }
 

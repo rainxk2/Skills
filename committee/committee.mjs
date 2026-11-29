@@ -5,10 +5,12 @@
 //   node committee.mjs mode                       (decision or research: the user's switch in the panel)
 //   node committee.mjs new    --repo <path> --arbiter claude|codex [--title <text>]
 //   node committee.mjs round  ... --improved yes|no   (research, from round 3: did the last round improve?)
-//   node committee.mjs round  --dir <judgement folder> [--round N] [--timeout 90m]
+//   node committee.mjs round  --dir <judgement folder> [--round N]
 //   node committee.mjs finish --dir <judgement folder> [--revise | --approve]   (research: the Writer loop)
 //   node committee.mjs status --dir <judgement folder>
 //   node committee.mjs stop   --dir <judgement folder>
+//   node committee.mjs agents --dir <judgement folder>            (the agents running now, to spot a hung one)
+//   node committee.mjs restart --dir <judgement folder> --agent <name>   (restart a hung agent)
 //   node committee.mjs exp    --dir <judgement folder> --seat c1|c2 --name <slug> -- <command>
 //
 // Add --json to any command (before a --) for a machine-readable answer.
@@ -19,8 +21,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkCitations, checkQuotes, checkVerdict, claims, planStatus, withoutSections, evidenceList, norm, parseHandoff, parseMetrics, parseVerdict, positionQuotes, quoteIsReal, readIfExists, readLedger, renderHandoff, renderVerdict, resolveFile, sha256 } from "./lib/checks.mjs";
 import { FAMILIES, judgementsRoot, loadConfig, parseDuration, seatFingerprint } from "./lib/config.mjs";
-import { audit, auditCounts, auditSection, evidenceRun, noTimeLimit } from "./lib/finish.mjs";
-import { killAll, killTree, runAgent, trackStarts } from "./lib/launch.mjs";
+import { audit, auditCounts, auditSection, evidenceRun } from "./lib/finish.mjs";
+import { agentLines, killAll, killTree, listAgents, restartAgent, runAgent, trackStarts, useRegistry } from "./lib/launch.mjs";
 import { checkerPrompt, memberPrompt, writerPrompt } from "./lib/prompts.mjs";
 import { buildOutput, environmentPath, environmentSection, factCheck, findBrowser, findPandoc, listAttempts, shippable, withSection, writingDir } from "./lib/research.mjs";
 import { acquire, alive, createJudgementDir, deleteRun, evidencePath, handoffPath, lastCompleteRound, ledgerPath, loadRun, pad, release, roundDir, roundState, saveRun, seatDir, workDir } from "./lib/state.mjs";
@@ -28,7 +30,6 @@ import { acquire, alive, createJudgementDir, deleteRun, evidencePath, handoffPat
 const SELF = fileURLToPath(import.meta.url);
 const MEMBER_RULES = path.join(path.dirname(SELF), "member.md");
 const SEATS = ["c1", "c2"];
-const RESTARTS = 3;
 const RETRIES = 3;
 // Research has no round cap. It stops when the target is reached, or after this many measuring
 // rounds in a row that did not beat the best result so far (the Arbiter reports each with --improved).
@@ -48,6 +49,7 @@ const opt = (name) => {
   return i >= 0 ? argv[i + 1] : undefined;
 };
 const asJson = argv.includes("--json");
+const registryDir = (dir) => path.join(dir, "agents");
 const cmdLine = (sub, dir, extra = "") => `node "${SELF}" ${sub} --dir "${dir}"${extra}`;
 const isResearch = (run) => run.mode === "research";
 const metricsPath = (dir) => path.join(dir, "metrics.md");
@@ -89,6 +91,7 @@ function judgement() {
 // Record every agent pid in run.json as it starts. Reads the file first so a `stop` written by
 // another process is never overwritten.
 function track(dir, run) {
+  useRegistry(registryDir(dir), () => stopped(dir, run));
   trackStarts((pid) => {
     const disk = loadRun(dir);
     if (disk?.stopped) run.stopped = true;
@@ -221,7 +224,7 @@ function checkDocument(dir, run, n, bonus) {
 }
 
 async function runMember(ctx, seat) {
-  const { dir, run, cfg, n, bonus, timeoutMs, st } = ctx;
+  const { dir, run, cfg, n, bonus, st } = ctx;
   const spec = cfg.seats[seat];
   const cwd = seatDir(dir, n, seat);
   mkdirSync(cwd, { recursive: true });
@@ -266,19 +269,18 @@ async function runMember(ctx, seat) {
       addDirs: [run.repo, dir],
       profile: isResearch(run) ? "researcher" : "analyst",
       prompt,
-      timeoutMs,
+      timeoutMs: null,
     });
     if (done()) break;
     s.log = res.logFile;
     // `stop` marks run.json on disk; never restart a member it killed.
     if (stopped(dir, run)) return (s.state = "stopped");
-    if (res.status === "timeout") return (s.state = "timeout");
+    // A command that cannot start is a setup problem for the user; anything else starts again.
     if (res.status === "error" && /not found|not supported/.test(res.detail || "")) {
       s.detail = res.detail;
       return (s.state = "failed");
     }
-    if (s.restarts >= RESTARTS) return (s.state = "failed");
-    s.restarts += 1;
+    s.restarts += 1 + (res.restarts || 0);
   }
   s.state = "done";
   s.at = new Date().toISOString();
@@ -323,7 +325,7 @@ async function checkHandoff(ctx, seat) {
         addDirs: research ? [run.repo, dir] : [run.repo],
         profile: research ? "web-checker" : "analyst",
         prompt: checkerPrompt({ repo: run.repo, handoffPath: file, items: fresh, answerPath, research: research ? { judgementDir: dir } : null }),
-        timeoutMs: noTimeLimit(run) ? null : parseDuration(cfg.memberTimeout),
+        timeoutMs: null,
       });
       try {
         const parsed = JSON.parse(readFileSync(answerPath, "utf8").replace(/^﻿/, ""));
@@ -390,9 +392,7 @@ async function cmdRound() {
   track(dir, run);
   const before = repoChanges(run.repo);
   const st = roundState(run, n);
-  // Research mode has no time limit unless --timeout asks for one: experiments can take hours.
-  const timeLimit = opt("timeout") || (noTimeLimit(run) ? null : cfg.memberTimeout);
-  const ctx = { dir, run, cfg, n, bonus, st, timeoutMs: timeLimit ? parseDuration(timeLimit) : null };
+  const ctx = { dir, run, cfg, n, bonus, st };
   try {
     await Promise.all(SEATS.map((seat) => (st.seats[seat].state === "done" ? null : runMember(ctx, seat))));
     saveRun(dir, run);
@@ -401,11 +401,9 @@ async function cmdRound() {
     if (bad.length) {
       const lines = bad.map((s) => {
         const x = st.seats[s];
-        const why = x.state === "timeout" ? `ran out of time (${opt("timeout") || cfg.memberTimeout})` : x.detail ? x.detail : `stopped without writing evidence.md after ${x.restarts} restarts`;
-        return `${s.toUpperCase()} ${why}. Log: ${x.log}`;
+        return `${s.toUpperCase()} could not start: ${x.detail}. Log: ${x.log}`;
       });
-      const timedOut = bad.some((s) => st.seats[s].state === "timeout");
-      return answer(false, [`Round ${n} is not complete.`, ...lines], timedOut ? `run: ${cmdLine("round", dir, ` --round ${n} --timeout 90m`)} (finished members are kept), or write verdict.md with status failed-procedural.` : `write verdict.md with status failed-procedural and a reason: line, then run: ${cmdLine("finish", dir)}`);
+      return answer(false, [`Round ${n} is not complete.`, ...lines], `tell the user which command is missing and wait for them to fix it. Then run: ${cmdLine("round", dir, ` --round ${n}`)} (finished members are kept). A crash never ends the judgement.`);
     }
     const checks = {};
     await Promise.all(SEATS.map(async (seat) => (checks[seat] = await checkHandoff(ctx, seat))));
@@ -821,9 +819,30 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
   });
 }
 
-const commands = { mode: cmdMode, new: cmdNew, round: cmdRound, finish: cmdFinish, status: cmdStatus, stop: cmdStop, exp: cmdExp };
+// ---- agents and restart -----------------------------------------------------------------------
+
+// The agents of this judgement running now, for the Arbiter to judge whether one is hung.
+function cmdAgents() {
+  const { dir } = judgement();
+  if (!dir) return;
+  const agents = listAgents(registryDir(dir));
+  const watch = readIfExists(path.join(dir, "watch.md"));
+  const lines = [...(watch ? ["watch.md (the Watcher's last report):", ...watch.trim().split(/\r?\n/).slice(0, 60).map((l) => `  ${l}`), ""] : []), ...agentLines(agents)];
+  return answer(true, lines, agents.length ? `if one of them is hung (its log has stopped changing and it is not waiting on a command that is still working), run: ${cmdLine("restart", dir, " --agent <name>")}. Otherwise keep waiting for the running command.` : "wait for the running command, or continue as its answer says.", { agents });
+}
+
+// Kills one hung agent; the running command starts it again.
+function cmdRestart() {
+  const { dir } = judgement();
+  if (!dir) return;
+  const name = opt("agent");
+  if (!name || !restartAgent(registryDir(dir), name)) return answer(false, [`No running agent named ${name || "(none given)"}.`], `see the running agents: ${cmdLine("agents", dir)}`);
+  return answer(true, [`${name} was stopped; the runner starts it again.`], "keep waiting for the running command.");
+}
+
+const commands = { mode: cmdMode, new: cmdNew, round: cmdRound, finish: cmdFinish, status: cmdStatus, stop: cmdStop, exp: cmdExp, agents: cmdAgents, restart: cmdRestart };
 if (!commands[command]) {
-  process.stdout.write(readFileSync(SELF, "utf8").split("\n").slice(1, 13).map((l) => l.replace(/^\/\/ ?/, "")).join("\n") + "\n");
+  process.stdout.write(readFileSync(SELF, "utf8").split("\n").slice(1, 15).map((l) => l.replace(/^\/\/ ?/, "")).join("\n") + "\n");
   process.exitCode = 2;
 } else {
   await commands[command]();

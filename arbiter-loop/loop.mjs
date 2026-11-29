@@ -8,6 +8,8 @@
 //   node loop.mjs next   --dir <loop folder>
 //   node loop.mjs status --dir <loop folder>
 //   node loop.mjs stop   --dir <loop folder>
+//   node loop.mjs agents --dir <loop folder>                  (the Orchestrator running now)
+//   node loop.mjs restart --dir <loop folder> --agent <name>  (restart it when it is hung)
 //
 // Add --json to any command for a machine-readable answer.
 import { spawnSync } from "node:child_process";
@@ -17,7 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseVerdict, planStatus, readIfExists } from "../committee/lib/checks.mjs";
 import { FAMILIES, expandHome, loadConfig, resolveRole } from "../committee/lib/config.mjs";
-import { killAll, killTree, runAgent, trackStarts } from "../committee/lib/launch.mjs";
+import { agentLines, killAll, killTree, listAgents, restartAgent, runAgent, trackStarts } from "../committee/lib/launch.mjs";
 import { alive, pad } from "../committee/lib/state.mjs";
 import { loadOrchestration } from "../orchestration/lib/config.mjs";
 
@@ -91,6 +93,7 @@ export function loopsRoot(loop, env = process.env) {
 // loop.json is the Loop's record and is kept when it ends: each step is one judgement and, when it
 // agreed on something, the Orchestration run that built it.
 const loopFile = (dir) => path.join(dir, "loop.json");
+const registryDir = (dir) => path.join(dir, "agents");
 const loadLoopState = (dir) => (existsSync(loopFile(dir)) ? JSON.parse(readFileSync(loopFile(dir), "utf8")) : null);
 const waitingPath = (dir) => path.join(dir, "waiting.md");
 const passDir = (dir, i) => path.join(dir, `pass-${i + 1}`);
@@ -239,6 +242,9 @@ function leadPrompt({ repo, runDir, question }) {
     "2. Build only what request.md lists.",
     `3. Escalations (section 4): fix ordinary defects and gaps in the plan as the skill says. If a task escalates on a question that no change to the plan can settle and that the Committee can judge (what is right for this code, decided from evidence in the repository), write it to ${question}: the question in one sentence, then the facts and the files that matter. Write at most one question, and only for a real escalation, never because something could be better. A question only the user can answer (their preference, an account, money) stays in the outcome and does not go in that file.`,
     "4. End with finish (section 5). The run is over when outcome.md exists in the run folder.",
+    "5. Watching your agents: nothing has a time limit and the runner restarts a crashed agent every time. Run the long commands in the background and check `status` as the skill says; restart an agent you judge hung. Never end the run because something crashed.",
+    "",
+    "If plan.md or task folders already exist in the run folder, an earlier Orchestrator stopped partway. Do not start over: run `status` on the run folder and carry on from where it stands.",
   ].join("\n");
 }
 
@@ -277,16 +283,30 @@ async function cmdNext() {
   return runLead(dir, state, i, s);
 }
 
-// The lead is a fresh agent with no time limit. This command returns when it exits.
+// The Orchestrator is a fresh agent with no time limit. This command returns when the run has its
+// outcome. A crashed Orchestrator, or one that exits before the run finished, is started again,
+// every time, and carries on the same run.
 async function runLead(dir, state, i, s) {
   const step = state.steps[i];
   trackStarts((pid) => {
     state.leadPid = pid;
     saveLoop(dir, state);
   });
-  const res = await runAgent(s.loop.lead, {
+  for (let n = 0; !existsSync(path.join(step.run, "outcome.md")) && !loadLoopState(dir)?.stopped; n += 1) {
+    if (n) await new Promise((r) => setTimeout(r, Number(process.env.COMMITTEE_RESTART_PAUSE_MS ?? 5000)));
+    const res = await runOnceLead(dir, state, i, s, n);
+    step.leadLog = res.logFile;
+  }
+  delete state.leadPid;
+  saveLoop(dir, state);
+  return afterRun(dir, state, i);
+}
+
+function runOnceLead(dir, state, i, s, n) {
+  const step = state.steps[i];
+  return runAgent(s.loop.lead, {
     launcher: s.config.launcher,
-    name: `loop${pad(state.loop)}-lead-${i + 1}`,
+    name: `loop${pad(state.loop)}-orchestrator-${i + 1}${n ? `-again${n}` : ""}`,
     title: `Loop ${pad(state.loop)} lead ${i + 1}`,
     label: `loop${pad(state.loop)}`,
     cwd: step.run,
@@ -294,11 +314,9 @@ async function runLead(dir, state, i, s) {
     profile: "lead",
     prompt: leadPrompt({ repo: state.repo, runDir: step.run, question: questionPath(dir, i) }),
     timeoutMs: null,
+    registry: registryDir(dir),
+    isStopped: () => Boolean(loadLoopState(dir)?.stopped),
   });
-  step.leadLog = res.logFile;
-  delete state.leadPid;
-  saveLoop(dir, state);
-  return afterRun(dir, state, i);
 }
 
 function afterRun(dir, state, i) {
@@ -306,9 +324,7 @@ function afterRun(dir, state, i) {
   if (state.leadPid && alive(state.leadPid)) return answer(false, [`The Orchestration lead for judgement ${i + 1} is still running (process ${state.leadPid}).`], "wait for it; do not start a second one.");
   if (state.stopped) return end(dir, state, "it was stopped");
   const outcome = readIfExists(path.join(step.run, "outcome.md"));
-  if (!outcome) {
-    return end(dir, state, `the Orchestration lead for judgement ${i + 1} stopped before the run finished; ${step.run} is left as it is${step.leadLog ? ` (log: ${step.leadLog})` : ""}`);
-  }
+  if (!outcome) return runLead(dir, state, i, settings() || {});
   step.outcome = (/^status:\s*(\S+)/m.exec(outcome) || [])[1] || "unknown";
   const qPath = questionPath(dir, i);
   const question = (readIfExists(qPath) || "").trim();
@@ -355,7 +371,23 @@ function cmdStop() {
 
 // ---- main -------------------------------------------------------------------------------------
 
-const commands = { new: cmdNew, next: cmdNext, status: cmdStatus, stop: cmdStop };
+// The Orchestrator running now, for the Arbiter to judge whether it is hung.
+function cmdAgents() {
+  const { dir } = getLoop();
+  if (!dir) return;
+  const agents = listAgents(registryDir(dir));
+  return answer(true, agentLines(agents), agents.length ? `if it is hung (its log has stopped changing and it is not waiting on a command that is still working), run: node "${SELF}" restart --dir "${dir}" --agent <name>. Otherwise keep waiting for next.` : "wait for the running command, or continue as its answer says.", { agents });
+}
+
+function cmdRestart() {
+  const { dir } = getLoop();
+  if (!dir) return;
+  const name = opt("agent");
+  if (!name || !restartAgent(registryDir(dir), name)) return answer(false, [`No running agent named ${name || "(none given)"}.`], `see the running agents: ${cmdLine("agents", dir)}`);
+  return answer(true, [`${name} was stopped; the Loop starts a fresh Orchestrator that carries on the same run.`], "keep waiting for next.");
+}
+
+const commands = { new: cmdNew, next: cmdNext, status: cmdStatus, stop: cmdStop, agents: cmdAgents, restart: cmdRestart };
 if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
   for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => (killAll(), process.exit(130)));
   if (!commands[command]) answer(false, [`Unknown command: ${command || "(none)"}.`], "use new, next, status or stop.");
