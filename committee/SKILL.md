@@ -255,7 +255,8 @@ still never research or run anything yourself.
    research it is usually a different recommendation, or results that contradict each other. Use
    Position A/B, the round 3 questions and the endings of section 5 as usual. There is no
    `needs-evidence` in research mode: when a test would settle it, ask for that test in the next
-   round, because the members can run it themselves.
+   round, because the members can run it themselves. Research rounds have no time limit, so a round
+   can run for hours: let it run.
 5. **The report.** Write `verdict.md` with the same block of fields (status `converged`,
    `no-real-disagreement`, `conditional`, `failed-procedural` or `stopped`), then these sections in
    this order:

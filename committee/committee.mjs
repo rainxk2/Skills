@@ -284,8 +284,9 @@ async function checkHandoff(ctx, seat) {
         label: `j${pad(run.judgement)}`,
         cwd: seatDir(dir, n, seat),
         addDirs: research ? [run.repo, dir] : [run.repo],
+        profile: research ? "web-checker" : "analyst",
         prompt: checkerPrompt({ repo: run.repo, handoffPath: file, items: fresh, answerPath, research: research ? { judgementDir: dir } : null }),
-        timeoutMs: parseDuration(cfg.memberTimeout),
+        timeoutMs: research ? null : parseDuration(cfg.memberTimeout),
       });
       try {
         const parsed = JSON.parse(readFileSync(answerPath, "utf8").replace(/^﻿/, ""));
@@ -340,7 +341,9 @@ async function cmdRound() {
   track(dir, run);
   const before = repoChanges(run.repo);
   const st = roundState(run, n);
-  const ctx = { dir, run, cfg, n, bonus, st, timeoutMs: parseDuration(opt("timeout") || cfg.memberTimeout) };
+  // Research mode has no time limit unless --timeout asks for one: experiments can take hours.
+  const limit = opt("timeout") || (isResearch(run) ? null : cfg.memberTimeout);
+  const ctx = { dir, run, cfg, n, bonus, st, timeoutMs: limit ? parseDuration(limit) : null };
   try {
     await Promise.all(SEATS.map((seat) => (st.seats[seat].state === "done" ? null : runMember(ctx, seat))));
     saveRun(dir, run);
@@ -489,8 +492,8 @@ async function cmdExp() {
   const name = String(opt("name") || "run").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "run";
   const shellCommand = rest.join(" ").trim();
   if (!shellCommand) return answer(false, ["No command after --."], 'run: exp --dir <folder> --seat <seat> --name <name> -- <command>');
-  const cfgLoaded = loadConfig();
-  const timeoutMs = parseDuration(opt("timeout") || (cfgLoaded.ok ? cfgLoaded.config.memberTimeout : "45m"));
+  // No time limit unless --timeout asks for one.
+  const timeoutMs = opt("timeout") ? parseDuration(opt("timeout")) : null;
   const runs = path.join(workDir(dir, seat), "runs");
   mkdirSync(runs, { recursive: true });
   let file;
@@ -513,7 +516,7 @@ async function cmdExp() {
     };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
-    const timer = setTimeout(() => killTree(child.pid), timeoutMs);
+    const timer = timeoutMs == null ? null : setTimeout(() => killTree(child.pid), timeoutMs);
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       resolve({ code, signal, out });

@@ -47,7 +47,7 @@ does not know which model sits in which seat. Set `COMMITTEE_CONFIG` to use anot
 | `launcher`      | `cli`              | `cli` runs `claude -p` and `codex exec` directly. `paseo` runs every agent as a Paseo agent.             |
 | `maxRounds`     | `5`                | Round limit, 3 to 10. The extra round after an evidence run does not count.                              |
 | `assumeGrowth`  | `true`             | Tiebreak for "how to build it" disputes. On: the option open to change wins unless clearly overbuilt, then the simpler. Off: the simpler wins. |
-| `memberTimeout` | `45m`              | How long one member, checker or auditor may run.                                                         |
+| `memberTimeout` | `45m`              | How long one member, checker or auditor may run. Research mode has no limit.                             |
 | `testTimeout`   | `10m`              | How long the evidence-run command may run.                                                               |
 | `judgementsDir` | `~/Documents/Committee` | Where judgements are written. `COMMITTEE_JUDGEMENTS` also sets it.                                  |
 | `browserProfile` | `Committee`       | Research mode: the ego lite Profile members browse in. Keep it signed out of every site.                 |
@@ -185,7 +185,13 @@ How the checks still hold:
   access. A Lean proof counts when its run shows exit code 0.
 - **Checkers** do not redo the research. They read the saved copies and outputs and check that each
   says what the note claims, that numbers match exactly, and that the source is good enough for the
-  claim.
+  claim. They also re-open a few of the most important cited URLs and fail a note whose live page
+  clearly contradicts its saved copy. They read pages only (Claude checkers get WebFetch, Codex
+  checkers get network access in their sandbox) and still have no shell.
+
+**No time limit.** Research members, checkers, auditors and `exp` runs have no time limit, because
+experiments can take hours. `round --timeout` and `exp --timeout` still set one when you want it.
+`memberTimeout` applies to decision judgements only.
 
 ### Browsing with ego lite
 

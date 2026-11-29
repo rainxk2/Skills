@@ -384,6 +384,10 @@ test("research mode: metrics fixed after round 1, recorded runs, saved pages, re
   assert.ok(!claude.args.includes("dontAsk"));
   const codex = members.find((c) => c.family === "codex");
   assert.equal(codex.args[codex.args.indexOf("-s") + 1], "danger-full-access");
+  const checkers = s.calls().filter((c) => c.role === "handoff checker");
+  assert.ok(checkers.find((c) => c.family === "claude").args.includes("WebFetch"), "a research checker may re-open cited pages");
+  assert.ok(checkers.find((c) => c.family === "codex").args.includes("sandbox_workspace_write.network_access=true"));
+  assert.ok(!checkers.find((c) => c.family === "claude").args.includes("Bash"), "but it gets no shell");
 
   // Round 2 needs metrics.md, and metrics.md is fixed once round 2 starts.
   write(path.join(dir, "round-2", "document.md"), "# Measure\n\nTest Method A and Method B on accuracy.\n");
