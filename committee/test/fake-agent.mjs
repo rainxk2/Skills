@@ -135,7 +135,10 @@ if (role === "verdict auditor") {
   const line = excerpts.split("\n").find((l) => /^\s*\d+ {2}\S/.test(l)) || "";
   // The second quote keeps the excerpt's line number, as a real auditor once did.
   const quote = scenario.auditorFakeQuotes ? "words that appear nowhere" : scenario.auditorNumbered ? line : line.replace(/^\s*\d+ {2}/, "");
-  writeFileSync(answerPath, JSON.stringify({ supported: "yes", reason: "the excerpt says so", quotes: [quote] }));
+  // A claim that overstates ("always") is not supported; the Arbiter's fix drops the word.
+  const claim = grab(/^Claim: (.*)$/m) || "";
+  const supported = /\balways\b/.test(claim) ? "no" : "yes";
+  writeFileSync(answerPath, JSON.stringify({ supported, reason: supported === "yes" ? "the excerpt says so" : "the excerpt does not say always", quotes: [quote] }));
   process.exit(0);
 }
 
