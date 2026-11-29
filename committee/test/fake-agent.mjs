@@ -89,5 +89,21 @@ if (role === "verdict auditor") {
   process.exit(0);
 }
 
+// The Committee's "needs code" step runs Orchestration's implementer and reviewers.
+if (role === "orchestration implementer") {
+  const wt = grab(/Your worktree: (.*?)\. Work only/);
+  const brief = readFileSync(grab(/The brief \(read it first\): (.*)$/m), "utf8");
+  const commandPath = (/Write the command to (.*?command\.txt)/.exec(brief) || [])[1];
+  writeFileSync(path.join(wt, "harness.js"), "console.log('lost messages: 0');\n");
+  writeFileSync(commandPath, "node harness.js\n");
+  writeFileSync(grab(/Your notes file: (.*)$/m), "Built harness.js.\n");
+  process.exit(0);
+}
+
+if (role === "orchestration reviewer") {
+  writeFileSync(grab(/is writing (.*note\.md)/), "Ran the command; nothing to fix.\n");
+  process.exit(0);
+}
+
 process.stderr.write(`fake agent: unknown role ${role}\n`);
 process.exit(1);

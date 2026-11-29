@@ -1,23 +1,28 @@
 #!/usr/bin/env node
-// Installs the committee skill for Claude and Codex, and seeds the config.
+// Installs the committee and orchestration skills for Claude and Codex, and seeds the config.
 //
-//   node install.mjs                 copy both skills, create ~/.committee/config.json if missing
+//   node install.mjs                 copy the skills, create ~/.committee/config.json if missing
 //   node install.mjs --check         change nothing; report what is installed and what is missing
-//   node install.mjs --replace-old   also replace an older committee skill (one without committee.mjs)
+//   node install.mjs --replace-old   also replace older versions (committee without committee.mjs,
+//                                    orchestration without orchestrate.mjs)
 //
 // The skill goes to ~/.claude/skills and ~/.codex/skills, plus CLAUDE_CONFIG_DIR and CODEX_HOME. Only
 // the Arbiter needs it installed: members, checkers and auditors are told by the runner which files to
 // read, so a seat that runs from its own `home` needs nothing there.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { configPath, expandHome, loadConfig } from "./lib/config.mjs";
 import { binary } from "./lib/launch.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+// Orchestration imports the committee's launcher, so the two are always installed side by side.
 const sources = { committee: here };
+if (existsSync(path.join(here, "..", "orchestration", "orchestrate.mjs"))) sources.orchestration = path.join(here, "..", "orchestration");
+const marker = { committee: "committee.mjs", orchestration: "orchestrate.mjs" };
+const { loadOrchestration } = sources.orchestration ? await import(pathToFileURL(path.join(sources.orchestration, "lib", "config.mjs")).href) : {};
 const check = process.argv.includes("--check");
 const replaceOld = process.argv.includes("--replace-old");
 const say = (line) => process.stdout.write(`${line}\n`);
@@ -33,12 +38,15 @@ function homes() {
 function install(root) {
   for (const [name, from] of Object.entries(sources)) {
     const to = path.join(root, "skills", name);
+    const present = existsSync(path.join(to, "SKILL.md"));
+    const current = existsSync(path.join(to, marker[name]));
     if (check) {
-      say(`${existsSync(path.join(to, "SKILL.md")) ? "ok     " : "missing"} ${to}`);
+      say(`${!present ? "missing" : current ? "ok     " : "old    "} ${to}`);
+      if (!current) problems += 1;
       continue;
     }
-    if (name === "committee" && existsSync(path.join(to, "SKILL.md")) && !existsSync(path.join(to, "committee.mjs")) && !replaceOld) {
-      say(`kept   ${to}: it holds an older committee skill. Run again with --replace-old to replace it.`);
+    if (present && !current && !replaceOld) {
+      say(`kept   ${to}: it holds an older ${name} skill. Run again with --replace-old to replace it.`);
       problems += 1;
       continue;
     }
@@ -63,6 +71,25 @@ if (!existsSync(cfg)) {
   }
 }
 
+// An older config has no orchestration section: add the example's, leaving everything else as it is.
+if (sources.orchestration && existsSync(cfg)) {
+  try {
+    const raw = JSON.parse(readFileSync(cfg, "utf8").replace(/^\uFEFF/, ""));
+    if (!raw.orchestration) {
+      if (check) {
+        say(`missing the orchestration section in ${cfg}: run install.mjs to add it`);
+        problems += 1;
+      } else {
+        raw.orchestration = JSON.parse(readFileSync(path.join(here, "config.example.json"), "utf8")).orchestration;
+        writeFileSync(cfg, JSON.stringify(raw, null, 2) + "\n");
+        say(`added the orchestration section to ${cfg}: check its models and limits before the first run.`);
+      }
+    }
+  } catch {
+    /* not valid JSON: loadConfig below reports it */
+  }
+}
+
 const loaded = loadConfig();
 if (!loaded.ok) {
   say(`config ${loaded.file} has problems:`);
@@ -80,6 +107,16 @@ if (!loaded.ok) {
       say(`missing ${bin}: install it or set COMMITTEE_${fam.toUpperCase()}_BIN`);
       problems += 1;
     }
+  }  if (sources.orchestration) {
+    const orch = loadOrchestration();
+    if (!orch.ok) {
+      say("orchestration settings have problems:");
+      for (const e of orch.errors) say(`  - ${e}`);
+      problems += 1;
+    }
+    const ghBin = process.env.ORCHESTRATION_GH_BIN || "gh";
+    const r = spawnSync(ghBin, ["--version"], { encoding: "utf8", shell: process.platform === "win32", windowsHide: true });
+    say(r.status === 0 ? `ok      ${ghBin} ${String(r.stdout).trim().split("\n")[0]}` : `note    ${ghBin} not found: Orchestration needs the GitHub CLI to open and merge PRs`);
   }
 }
 

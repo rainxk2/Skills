@@ -211,8 +211,9 @@ evidence list, the test, its result, a pointer to `evidence-run/test.md` and
 not reopen the question. If the result was `unclear`, or the evidence run failed, the status is
 `conditional`. There is never a second evidence run.
 
-`needs-build` tests are not run yet: they need the Orchestration skill, which is not connected to
-the Committee. `finish` tells you so; rewrite the verdict as `conditional`, naming the test.
+A `needs-build` test goes through Orchestration's Implementer and two reviewers on a branch of its
+own, which is kept and never merged; then the runner runs it the same way. If that build cannot pass
+review, `finish` tells you so; rewrite the verdict as `conditional`, naming the test.
 
 ## When something fails
 

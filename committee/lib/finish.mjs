@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { claims, excerpt, norm, quoteIsReal } from "./checks.mjs";
 import { parseDuration } from "./config.mjs";
 import { runAgent } from "./launch.mjs";
@@ -71,16 +72,37 @@ export async function evidenceRun({ dir, run, cfg, fields, env }) {
     testPath,
     [`# Test`, "", fields.test, "", "## What each result means", "", `- If true: ${fields["if-true"]}`, `- If false: ${fields["if-false"]}`, "", "## Size", "", `${fields.size}: ${fields["size-reason"]}`, ""].join("\n"),
   );
-  const needsBuild = (reason) => ({
-    state: "failed",
-    reason: `the test needs code built (${reason}), and the new Orchestration is not connected to the Committee yet`,
-  });
-  if (fields.size === "needs-build") return needsBuild(fields["size-reason"]);
+  // A test that needs code goes through Orchestration's Implementer and reviewers on its own branch,
+  // which is kept and never merged. Returns { command, cwd, cleanup } or a failed result.
+  const build = async (reason) => {
+    const lib = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "orchestration", "lib", "evidence.mjs");
+    if (!existsSync(lib)) return { state: "failed", reason: `the test needs code built (${reason}), and the orchestration skill is not installed next to the committee skill` };
+    const { buildForTest } = await import(pathToFileURL(lib).href);
+    const built = await buildForTest({ repo: run.repo, workDir: path.join(erDir, "build"), judgement: run.judgement, testPath, env });
+    if (built.state !== "built") return { state: "failed", reason: `the test needs code built (${reason}), and the build did not pass review: ${built.reason}` };
+    appendFileSync(testPath, `\nThe code this test needed was built and reviewed on branch ${built.branch}, which is kept and not merged.\n`);
+    return {
+      command: built.command,
+      cwd: built.worktree,
+      cleanup: () => {
+        git(run.repo, ["worktree", "remove", "--force", built.worktree]);
+        git(run.repo, ["worktree", "prune"]);
+        rmSync(path.join(erDir, "build"), { recursive: true, force: true });
+      },
+    };
+  };
 
-  const worktree = path.join(tmpdir(), `committee-j${pad(run.judgement)}-test-${randomBytes(3).toString("hex")}`);
-  const added = git(run.repo, ["worktree", "add", "--detach", worktree, "HEAD"]);
-  if (added.status !== 0) return { state: "failed", reason: `could not make a throwaway worktree: ${(added.stderr || "").trim().slice(0, 200)}` };
-  try {
+  let job;
+  if (fields.size === "needs-build") job = await build(fields["size-reason"]);
+  else {
+    const worktree = path.join(tmpdir(), `committee-j${pad(run.judgement)}-test-${randomBytes(3).toString("hex")}`);
+    const added = git(run.repo, ["worktree", "add", "--detach", worktree, "HEAD"]);
+    if (added.status !== 0) return { state: "failed", reason: `could not make a throwaway worktree: ${(added.stderr || "").trim().slice(0, 200)}` };
+    const cleanup = () => {
+      git(run.repo, ["worktree", "remove", "--force", worktree]);
+      git(run.repo, ["worktree", "prune"]);
+      rmSync(worktree, { recursive: true, force: true });
+    };
     let command = null;
     for (let attempt = 0; attempt < 2 && !command; attempt += 1) {
       rmSync(commandPath, { force: true });
@@ -99,16 +121,24 @@ export async function evidenceRun({ dir, run, cfg, fields, env }) {
       if (existsSync(commandPath)) command = readFileSync(commandPath, "utf8").split(/\r?\n/).map((l) => l.trim()).find(Boolean) || null;
     }
     rmSync(commandPath, { force: true });
-    if (!command) return { state: "failed", reason: "the tester agent did not name a command" };
-    const reroute = /^needs-build\s*:\s*(.*)$/i.exec(command);
-    if (reroute) {
-      appendFileSync(testPath, `\nThe tester found this needs code built: ${reroute[1]}\n`);
-      return needsBuild(reroute[1]);
+    const reroute = command && /^needs-build\s*:\s*(.*)$/i.exec(command);
+    if (!command) {
+      cleanup();
+      return { state: "failed", reason: "the tester agent did not name a command" };
     }
-    const ran = await runShell(command, worktree, parseDuration(cfg.testTimeout));
+    if (reroute) {
+      cleanup();
+      appendFileSync(testPath, `\nThe tester found this needs code built: ${reroute[1]}\n`);
+      job = await build(reroute[1]);
+    } else job = { command, cwd: worktree, cleanup };
+  }
+  if (job.state === "failed") return job;
+  const { command, cwd, cleanup } = job;
+  try {
+    const ran = await runShell(command, cwd, parseDuration(cfg.testTimeout));
     writeFileSync(
       outputPath,
-      `$ ${command}\n(run from a throwaway worktree of ${run.repo} at ${git(run.repo, ["rev-parse", "--short", "HEAD"]).stdout.trim()}; exit code ${ran.code ?? ran.signal}; ${ran.seconds} s)\n----- output -----\n${ran.out}`,
+      `$ ${command}\n(run from a worktree of ${run.repo} at ${git(cwd, ["rev-parse", "--short", "HEAD"]).stdout.trim()}; exit code ${ran.code ?? ran.signal}; ${ran.seconds} s)\n----- output -----\n${ran.out}`,
     );
     const output = readFileSync(outputPath, "utf8");
     const answerPath = path.join(erDir, "interpretation.json");
@@ -145,9 +175,7 @@ export async function evidenceRun({ dir, run, cfg, fields, env }) {
     const last = Math.max(...Object.keys(run.rounds).map(Number));
     return { state: "done", result, bonusRound: last + 1 };
   } finally {
-    git(run.repo, ["worktree", "remove", "--force", worktree]);
-    git(run.repo, ["worktree", "prune"]);
-    rmSync(worktree, { recursive: true, force: true });
+    cleanup();
   }
 }
 
