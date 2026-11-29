@@ -167,9 +167,27 @@ decided-by: agreement. Both members recommend keeping the queue in memory.
   `round limit`, then one sentence.
 - `failed-procedural` and `stopped` need only `status` and `reason:` (one line on what happened).
 
-The body says what was decided, what to do, which files it touches, and any condition left to the
-user. For an open disagreement, give both conclusions and the evidence for each. Then a
-`## Claims` section: a numbered list of every claim the verdict rests on, each citing in
+The body says what was decided, which files it touches, and any condition left to the user. For an
+open disagreement, give both conclusions and the evidence for each.
+
+A `converged`, `no-real-disagreement` or `conditional` verdict then has a `## Plan` section: what to
+do, as a numbered list. Each item starts with `agreed:` or `waiting:` and ends with the claims it
+rests on:
+
+```markdown
+## Plan
+
+1. agreed: Keep the queue in memory and cap it at 10,000 messages (claims 1, 2)
+2. waiting: Choose the retry limit; it depends on whether the user prefers speed or safety (claims 3)
+```
+
+- `agreed:` both members' evidence supports it, and nothing open changes it.
+- `waiting:` it depends on the user. Also mark an agreed-looking item `waiting:` when the answer
+  to a waiting item could undo it.
+- A `converged` or `no-real-disagreement` verdict has only agreed items; a `conditional` one has at
+  least one waiting item. When nothing needs doing, write `Nothing to build.` under the heading.
+
+Then a `## Claims` section: a numbered list of every claim the verdict rests on, each citing in
 parentheses the files it comes from, with lines where you can:
 
 ```markdown
@@ -188,10 +206,20 @@ Then run:
 node <skill>/committee.mjs finish --dir <judgement folder>
 ```
 
-`finish` checks the fields (you get 3 retries), then has every claim audited by a fresh model from
-the other family than you. The audit is added to the bottom of `verdict.md`. Tell the user the
-result and any claim that was not "Supported". The folder then holds only the documents, the
-evidence and the verdict.
+`finish` checks the fields and the plan (you get 3 retries), then has every claim audited by a
+fresh model from the other family than you. Each claim gets `Supported`, `Partly supported`,
+`Not supported`, `Unconfirmed` (the auditor's quotes were not found, so its answer does not count)
+or `Not checked` (no citation, or the cited files are missing).
+
+If a claim that an agreed item rests on is not `Supported`, `finish` stops and names it. You get
+**one** fix: change only that claim, its wording (say only what the cited lines show) or its
+citation (cite the lines that do show it), and run `finish` again. Nothing else in `verdict.md` may
+change. Only the fixed claims are audited again. An item whose claim still fails waits for the user,
+with the auditor's reason; the other agreed items stand.
+
+The audit and a plan check (which items can be built, which wait for the user) are added to the
+bottom of `verdict.md`. Tell the user the result, any claim that was not "Supported", and any item
+that waits for them. The folder then holds only the documents, the evidence and the verdict.
 
 ## 7. Needs evidence
 
@@ -207,7 +235,8 @@ size-reason: one script against the existing test helpers
 ```
 
 `size` is `small` (a command, a short script or a small test file) or `needs-build` (new code has
-to be written first). Keep the `## Claims` section as usual.
+to be written first). Keep the `## Claims` section as usual; the `## Plan` comes when you rewrite
+the verdict after the test.
 
 `finish` then runs the evidence run itself: a fresh agent prepares the test in a throwaway copy of
 the repository, the runner runs it and records the raw output in `evidence-run/output.txt`, and a

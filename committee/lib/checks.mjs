@@ -343,8 +343,113 @@ export function checkVerdict(parsed, { afterEvidence = false, research = false }
     for (const key of ["test", "if-true", "if-false", "size", "size-reason"]) if (!f[key]) problems.push(`needs-evidence requires ${key}:`);
     if (f.size && !["small", "needs-build"].includes(f.size)) problems.push('size must be "small" or "needs-build"');
   }
-  if (!claims(parsed.body).length) problems.push('add a "## Claims" section: a numbered list, each claim citing the files it rests on in parentheses');
+  const list = claims(parsed.body);
+  if (!list.length) problems.push('add a "## Claims" section: a numbered list, each claim citing the files it rests on in parentheses');
+  if (!research && PLAN_STATUSES.includes(f.status)) problems.push(...planProblems(parsed.body, f.status, list));
   return problems;
+}
+
+// ---- Plan ------------------------------------------------------------------------------------
+
+// A decision's verdict lists what to do as numbered items, each "agreed" or "waiting" (on the
+// user), each resting on numbered claims. Only agreed items whose claims all pass the audit are
+// built; the rest wait for the user. needs-evidence is rewritten after its test, so it has no plan yet.
+export const PLAN_STATUSES = ["converged", "no-real-disagreement", "conditional"];
+export const NOTHING_TO_BUILD = /nothing to build/i;
+
+// The text under a `## <name>` heading, up to the next heading of level 1 or 2 (null when absent).
+export function section(body, name) {
+  const lines = String(body).replace(/\r\n/g, "\n").split("\n");
+  const start = lines.findIndex((l) => new RegExp(`^##\\s+${name}\\b`, "i").test(l));
+  if (start < 0) return null;
+  let end = lines.findIndex((l, i) => i > start && /^#{1,2}\s/.test(l));
+  if (end < 0) end = lines.length;
+  return lines.slice(start + 1, end).join("\n");
+}
+
+// The body without the named `## ` sections.
+export function withoutSections(body, names) {
+  const out = [];
+  let skip = false;
+  for (const line of String(body).replace(/\r\n/g, "\n").split("\n")) {
+    if (/^#{1,2}\s/.test(line)) skip = names.some((name) => new RegExp(`^##\\s+${name}\\b`, "i").test(line));
+    if (!skip) out.push(line);
+  }
+  return out.join("\n");
+}
+
+export function verdictPlan(body) {
+  const text = section(body, "Plan");
+  if (text === null) return null;
+  const items = [];
+  let cur = null;
+  for (const line of text.split("\n")) {
+    const item = /^\s*(\d+)[.)]\s+(.*)$/.exec(line);
+    if (item) {
+      cur = { n: Number(item[1]), raw: item[2].trim() };
+      items.push(cur);
+    } else if (cur && line.trim() && /^\s/.test(line)) cur.raw += ` ${line.trim()}`;
+  }
+  for (const it of items) {
+    const kind = /^(agreed|waiting)\s*:\s*(.*)$/i.exec(it.raw);
+    it.kind = kind ? kind[1].toLowerCase() : null;
+    let rest = kind ? kind[2] : it.raw;
+    const cited = /\(\s*claims?\s+([\d\s,and]+)\)\s*\.?\s*$/i.exec(rest);
+    it.claims = cited ? [...cited[1].matchAll(/\d+/g)].map((m) => Number(m[0])) : [];
+    if (cited) rest = rest.slice(0, cited.index);
+    it.text = rest.trim();
+  }
+  return { text, items };
+}
+
+function planProblems(body, status, list) {
+  const plan = verdictPlan(body);
+  const how = 'like "1. agreed: Keep the queue in memory (claims 1, 2)" or "2. waiting: Choose the retry limit; it depends on what the user wants (claims 3)"';
+  if (!plan) return [`add a "## Plan" section: a numbered list of what to do, each item ${how}. Write "Nothing to build." under it when nothing needs doing`];
+  if (!plan.items.length) return NOTHING_TO_BUILD.test(plan.text) ? [] : [`the "## Plan" section has no numbered items: list them ${how}, or write "Nothing to build."`];
+  const problems = [];
+  const known = new Set(list.map((c) => c.n));
+  for (const it of plan.items) {
+    if (!it.kind) problems.push(`plan item ${it.n} must start with "agreed:" or "waiting:"`);
+    if (!it.claims.length) problems.push(`plan item ${it.n} must end with the claims it rests on, like "(claims 1, 2)"`);
+    const unknown = it.claims.filter((n) => !known.has(n));
+    if (unknown.length) problems.push(`plan item ${it.n} cites claim ${unknown.join(", ")}, which is not in "## Claims"`);
+  }
+  const waiting = plan.items.filter((it) => it.kind === "waiting");
+  if (status !== "conditional" && waiting.length) problems.push(`a ${status} verdict has nothing waiting on the user: make plan item ${waiting.map((it) => it.n).join(", ")} agreed, or use status conditional`);
+  if (status === "conditional" && !waiting.length) problems.push('a conditional verdict needs at least one "waiting:" plan item: the part that depends on the user');
+  return problems;
+}
+
+// The audit's word for each claim, read back from the "## Audit" section the runner wrote.
+export const AUDIT_WORDS = ["Supported", "Partly supported", "Not supported", "Unconfirmed", "Not checked"];
+export function auditResults(body) {
+  const text = section(body, "Audit");
+  const out = new Map();
+  if (text === null) return out;
+  for (const line of text.split("\n")) {
+    const m = new RegExp(`^(\\d+)\\.\\s+(${AUDIT_WORDS.join("|")}):\\s*(.*)$`).exec(line.trim());
+    if (m) out.set(Number(m[1]), { word: m[2], reason: m[3] });
+  }
+  return out;
+}
+
+// Which plan items are built: agreed ones whose every claim the audit found Supported. `results`
+// maps claim number to { word, reason }. Returns { build, waiting, held } lists of plan items; a held
+// item carries `why`.
+export function planStatus(body, results = auditResults(body)) {
+  const plan = verdictPlan(body) || { items: [] };
+  const out = { build: [], waiting: [], held: [] };
+  for (const it of plan.items) {
+    if (it.kind === "waiting") {
+      out.waiting.push(it);
+      continue;
+    }
+    const weak = it.claims.filter((n) => (results.get(n) || {}).word !== "Supported");
+    if (!weak.length) out.build.push(it);
+    else out.held.push({ ...it, weak, why: weak.map((n) => `claim ${n} ${(results.get(n) || { word: "not audited" }).word.toLowerCase()}${results.get(n)?.reason ? ` (${results.get(n).reason})` : ""}`).join("; ") });
+  }
+  return out;
 }
 
 // Numbered items under `## Claims`, each with the file references it cites.

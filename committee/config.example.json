@@ -38,5 +38,10 @@
     "agentTimeout": "60m",
     "checkTimeout": "15m",
     "runsDir": null
+  },
+  "loop": {
+    "lead": "opus",
+    "maxJudgements": 3,
+    "loopsDir": null
   }
 }

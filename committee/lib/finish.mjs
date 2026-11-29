@@ -51,7 +51,7 @@ function runShell(command, cwd, timeoutMs) {
     };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
-    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+    const timer = timeoutMs == null ? null : setTimeout(() => child.kill("SIGKILL"), timeoutMs);
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       resolve({ code, signal, out, seconds: ((Date.now() - started) / 1000).toFixed(1) });
@@ -117,7 +117,7 @@ export async function evidenceRun({ dir, run, cfg, fields, env }) {
         profile: "tester",
         addDirs: [erDir],
         prompt: testerPrompt({ worktree, testPath, commandPath }),
-        timeoutMs: parseDuration(cfg.memberTimeout),
+        timeoutMs: noTimeLimit(run) ? null : parseDuration(cfg.memberTimeout),
         env,
       });
       if (existsSync(commandPath)) command = readFileSync(commandPath, "utf8").split(/\r?\n/).map((l) => l.trim()).find(Boolean) || null;
@@ -137,7 +137,7 @@ export async function evidenceRun({ dir, run, cfg, fields, env }) {
   if (job.state === "failed") return job;
   const { command, cwd, cleanup } = job;
   try {
-    const ran = await runShell(command, cwd, parseDuration(cfg.testTimeout));
+    const ran = await runShell(command, cwd, noTimeLimit(run) ? null : parseDuration(cfg.testTimeout));
     writeFileSync(
       outputPath,
       `$ ${command}\n(run from a worktree of ${run.repo} at ${git(cwd, ["rev-parse", "--short", "HEAD"]).stdout.trim()}; exit code ${ran.code ?? ran.signal}; ${ran.seconds} s)\n----- output -----\n${ran.out}`,
@@ -154,6 +154,7 @@ export async function evidenceRun({ dir, run, cfg, fields, env }) {
         cwd: erDir,
         prompt: interpreterPrompt({ testPath, outputPath, answerPath }),
         env,
+        ...(noTimeLimit(run) ? { timeoutMs: null } : {}),
       },
       answerPath,
       (a) => ["true", "false", "unclear"].includes(a.result),
@@ -199,8 +200,9 @@ const WORD = { yes: "Supported", partly: "Partly supported", no: "Not supported"
 
 // One claim at a time, with only the evidence it cites, so nothing gets skimmed. A verdict on a
 // claim counts only when the auditor's quotes are found in that evidence.
-export async function audit({ dir, run, cfg, body, env }) {
-  const list = claims(body);
+// `only` (a Set of claim numbers) re-audits just those claims: the one repair after a failed audit.
+export async function audit({ dir, run, cfg, body, env, only = null }) {
+  const list = claims(body).filter((c) => !only || only.has(c.n));
   const tmp = path.join(dir, ".audit");
   mkdirSync(tmp, { recursive: true });
   const ctx = { repo: run.repo, dir };
@@ -224,7 +226,7 @@ export async function audit({ dir, run, cfg, body, env }) {
           cwd: tmp,
           prompt: auditorPrompt({ claim: c.text, excerptsPath, answerPath }),
           env,
-          ...(run.mode === "research" ? { timeoutMs: null } : {}),
+          ...(noTimeLimit(run) ? { timeoutMs: null } : {}),
         },
         answerPath,
         (a) => Object.keys(WORD).includes(a.supported),
@@ -237,18 +239,30 @@ export async function audit({ dir, run, cfg, body, env }) {
       const extra = missing.length ? ` (cited but not found: ${missing.join(", ")})` : "";
       return { n: c.n, word: WORD[answer.supported], reason: `${answer.reason || ""}${extra}` };
     });
-    const counts = {};
-    for (const r of results) counts[r.word] = (counts[r.word] || 0) + 1;
-    const section = [
-      "## Audit",
-      "",
-      "Each claim was checked on its own by a fresh model from the other family than the Arbiter, against only the evidence the claim cites. An answer counts only when the lines it quotes are found in that evidence.",
-      "",
-      ...results.map((r) => `${r.n}. ${r.word}: ${r.reason}`),
-      "",
-    ].join("\n");
-    return { section, counts, results };
+    return { results };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
 }
+
+export function auditCounts(results) {
+  const counts = {};
+  for (const r of results) counts[r.word] = (counts[r.word] || 0) + 1;
+  return counts;
+}
+
+export function auditSection(results, extra = []) {
+  return [
+    "## Audit",
+    "",
+    "Each claim was checked on its own by a fresh model from the other family than the Arbiter, against only the evidence the claim cites. An answer counts only when the lines it quotes are found in that evidence.",
+    "",
+    ...[...results].sort((a, b) => a.n - b.n).map((r) => `${r.n}. ${r.word}: ${r.reason}`),
+    "",
+    ...extra,
+  ].join("\n");
+}
+
+// Research and Loop judgements run without time limits: research experiments can take hours, and
+// the Loop runs unattended with nobody to rerun a round that ran out of time.
+export const noTimeLimit = (run) => run.mode === "research" || Boolean(run.loop);

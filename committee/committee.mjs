@@ -12,12 +12,13 @@
 //
 // Add --json to any command (before a --) for a machine-readable answer.
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkCitations, checkQuotes, checkVerdict, evidenceList, norm, parseHandoff, parseMetrics, parseVerdict, positionQuotes, quoteIsReal, readIfExists, readLedger, renderHandoff, renderVerdict, resolveFile, sha256 } from "./lib/checks.mjs";
+import { checkCitations, checkQuotes, checkVerdict, claims, planStatus, withoutSections, evidenceList, norm, parseHandoff, parseMetrics, parseVerdict, positionQuotes, quoteIsReal, readIfExists, readLedger, renderHandoff, renderVerdict, resolveFile, sha256 } from "./lib/checks.mjs";
 import { FAMILIES, judgementsRoot, loadConfig, parseDuration, seatFingerprint } from "./lib/config.mjs";
-import { audit, evidenceRun } from "./lib/finish.mjs";
+import { audit, auditCounts, auditSection, evidenceRun, noTimeLimit } from "./lib/finish.mjs";
 import { killAll, killTree, runAgent, trackStarts } from "./lib/launch.mjs";
 import { checkerPrompt, memberPrompt, writerPrompt } from "./lib/prompts.mjs";
 import { buildOutput, environmentPath, environmentSection, factCheck, findBrowser, findPandoc, listAttempts, shippable, withSection, writingDir } from "./lib/research.mjs";
@@ -120,7 +121,8 @@ function cmdNew() {
   if (mode === "research" && !cfg.writer) return answer(false, ["Research mode needs a Writer seat (it polishes the final report and writes the Korean version), and none is set."], "ask the user to choose a Writer model in the Arbiter panel (Committee tab, Writer card), then run new again. Do not open the config yourself.");
   const { n, dir } = createJudgementDir(path.join(judgementsRoot(cfg), path.basename(repo)));
   mkdirSync(roundDir(dir, 1));
-  const run = { version: 1, judgement: n, repo, title: opt("title") || "", arbiter, mode, maxRounds: cfg.maxRounds, assumeGrowth: cfg.assumeGrowth, seats: seatFingerprint(cfg), evidence: {}, rounds: {}, quoteFailures: {}, verdictFailures: 0, evidenceRun: null, created: new Date().toISOString() };
+  if (opt("loop") && mode === "research") return answer(false, ["Research mode does not run in the Arbiter Loop."], "start a regular judgement for the Loop.");
+  const run = { version: 1, judgement: n, repo, title: opt("title") || "", arbiter, mode, loop: opt("loop") ? path.resolve(opt("loop")) : null, maxRounds: cfg.maxRounds, assumeGrowth: cfg.assumeGrowth, seats: seatFingerprint(cfg), evidence: {}, rounds: {}, quoteFailures: {}, verdictFailures: 0, evidenceRun: null, created: new Date().toISOString() };
   if (mode === "research") {
     // The report is copied here at the end: the folder the user started the Committee from.
     run.out = path.resolve(opt("out") || process.cwd());
@@ -145,7 +147,7 @@ function cmdNew() {
     : "off: in a dispute about how to build something, the simpler option wins";
   return answer(
     true,
-    [`Judgement ${n} created: ${dir}`, `Round limit: ${cfg.maxRounds}.`, `Growth rule: ${growth}.`],
+    [`Judgement ${n} created: ${dir}`, `Round limit: ${cfg.maxRounds}.`, `Growth rule: ${growth}.`, ...(run.loop ? ["Part of an Arbiter Loop: no time limits."] : [])],
     `write ${path.join(roundDir(dir, 1), "document.md")}: the problem in your own words, with a "## Evidence" list of the files that matter. Then run: ${cmdLine("round", dir, " --round 1")}`,
     { dir, judgement: n, maxRounds: cfg.maxRounds, assumeGrowth: cfg.assumeGrowth },
   );
@@ -307,7 +309,7 @@ async function checkHandoff(ctx, seat) {
         addDirs: research ? [run.repo, dir] : [run.repo],
         profile: research ? "web-checker" : "analyst",
         prompt: checkerPrompt({ repo: run.repo, handoffPath: file, items: fresh, answerPath, research: research ? { judgementDir: dir } : null }),
-        timeoutMs: research ? null : parseDuration(cfg.memberTimeout),
+        timeoutMs: noTimeLimit(run) ? null : parseDuration(cfg.memberTimeout),
       });
       try {
         const parsed = JSON.parse(readFileSync(answerPath, "utf8").replace(/^﻿/, ""));
@@ -375,7 +377,7 @@ async function cmdRound() {
   const before = repoChanges(run.repo);
   const st = roundState(run, n);
   // Research mode has no time limit unless --timeout asks for one: experiments can take hours.
-  const timeLimit = opt("timeout") || (isResearch(run) ? null : cfg.memberTimeout);
+  const timeLimit = opt("timeout") || (noTimeLimit(run) ? null : cfg.memberTimeout);
   const ctx = { dir, run, cfg, n, bonus, st, timeoutMs: timeLimit ? parseDuration(timeLimit) : null };
   try {
     await Promise.all(SEATS.map((seat) => (st.seats[seat].state === "done" ? null : runMember(ctx, seat))));
@@ -436,6 +438,27 @@ function attemptLines(dir, n) {
 
 // ---- finish -----------------------------------------------------------------------------------
 
+// What the one fix after the audit may not change: the fields, everything outside the claims, and
+// every claim but the ones being fixed.
+function frozen(fields, body, fixing) {
+  const keep = { ...fields };
+  delete keep.audit;
+  delete keep.done;
+  const others = claims(body).filter((c) => !fixing.includes(c.n)).map((c) => [c.n, norm(c.text)]);
+  return createHash("sha256").update(JSON.stringify({ keep, outside: norm(withoutSections(body, ["Claims", "Audit"])), others })).digest("hex");
+}
+
+// The plan check under the audit: which items are built and which wait for the user, and why.
+function planLines(plan) {
+  const out = ["Plan check:", ""];
+  if (plan.build.length) out.push(`- Built: item ${plan.build.map((it) => it.n).join(", ")}. Every claim they rest on is supported.`);
+  for (const it of plan.waiting) out.push(`- Waiting on the user: item ${it.n}.`);
+  for (const it of plan.held) out.push(`- Waiting on the user: item ${it.n}, held by the audit: ${it.why}.`);
+  if (!plan.build.length && !plan.waiting.length && !plan.held.length) out.push("- Nothing to build.");
+  out.push("");
+  return out;
+}
+
 async function cmdFinish() {
   const cfg = config();
   if (!cfg) return;
@@ -480,15 +503,43 @@ async function cmdFinish() {
       );
     }
     const fields = { ...parsed.fields };
+    delete fields.audit;
     let body = parsed.body.replace(/\n## Audit\n[\s\S]*$/, "\n");
     let lines = [`Verdict: ${status}.`];
     const audited = !["failed-procedural", "stopped"].includes(status);
     if (audited) {
-      const result = await audit({ dir, run, cfg, body });
-      body = `${body.trimEnd()}\n\n${result.section}`;
-      const summary = Object.entries(result.counts).map(([k, v]) => `${v} ${k.toLowerCase()}`).join(", ");
+      const repair = run.repair;
+      if (repair && frozen(fields, body, repair.claims) !== repair.frozen) {
+        run.verdictFailures += 1;
+        saveRun(dir, run);
+        return answer(false, [`verdict.md changed outside claim ${repair.claims.join(", ")}. The one fix after the audit may change only those claims' wording or citations.`], `put everything else back as it was, then run: ${cmdLine("finish", dir)}`);
+      }
+      const { results: fresh } = await audit({ dir, run, cfg, body, only: repair ? new Set(repair.claims) : null });
+      const results = repair ? [...repair.results.filter((r) => !repair.claims.includes(r.n)), ...fresh.map((r) => ({ ...r, reason: `${r.reason} (after the Arbiter's one fix)` }))] : fresh;
+      const byClaim = new Map(results.map((r) => [r.n, r]));
+      const plan = isResearch(run) ? null : planStatus(body, byClaim);
+      // One chance to fix a claim an agreed plan item rests on, then a second audit of only those.
+      const weak = plan && !repair ? [...new Set(plan.held.flatMap((it) => it.weak))].sort((a, b) => a - b) : [];
+      if (weak.length) {
+        run.repair = { claims: weak, frozen: frozen(fields, body, weak), results };
+        saveRun(dir, run);
+        writeFileSync(verdictPath, renderVerdict({ fields, body: `${body.trimEnd()}\n\n${auditSection(results)}` }));
+        return answer(
+          true,
+          [`Verdict: ${status}. The audit did not support every claim an agreed plan item rests on:`, ...weak.map((n) => `- claim ${n}: ${byClaim.get(n).word}. ${byClaim.get(n).reason}`), ...plan.held.map((it) => `  plan item ${it.n} rests on it.`)],
+          `you get one fix: in verdict.md change only claim ${weak.join(", ")}, its wording (say only what the cited lines show) or its citation (cite the lines that show it). Change nothing else. A claim you cannot support, leave as it is: the items resting on it will wait for the user. Then run: ${cmdLine("finish", dir)}`,
+          { status, repair: weak },
+        );
+      }
+      const extra = plan ? planLines(plan) : [];
+      body = `${body.trimEnd()}\n\n${auditSection(results, extra)}`;
+      const summary = Object.entries(auditCounts(results)).map(([k, v]) => `${v} ${k.toLowerCase()}`).join(", ");
       fields.audit = summary;
       lines.push(`Audit: ${summary}.`);
+      if (plan) {
+        fields.plan = `${plan.build.length} to build, ${plan.waiting.length + plan.held.length} waiting on the user`;
+        lines.push(...extra.filter(Boolean));
+      }
     }
     if (isResearch(run)) {
       // The runner, not the Arbiter, writes the tested environment, so it is never left out.

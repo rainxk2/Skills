@@ -48,8 +48,8 @@ does not know which model sits in which seat. Set `COMMITTEE_CONFIG` to use anot
 | `launcher`      | `cli`              | `cli` runs `claude -p` and `codex exec` directly. `paseo` runs every agent as a Paseo agent.             |
 | `maxRounds`     | `5`                | Round limit for decisions, 3 to 10. The extra round after an evidence run does not count. Research mode has no round limit. |
 | `assumeGrowth`  | `true`             | Tiebreak for "how to build it" disputes. On: the option open to change wins unless clearly overbuilt, then the simpler. Off: the simpler wins. |
-| `memberTimeout` | `45m`              | How long one member, checker or auditor may run. Research mode has no limit.                             |
-| `testTimeout`   | `10m`              | How long the evidence-run command may run.                                                               |
+| `memberTimeout` | `45m`              | How long one member, checker or auditor may run. Research mode and Arbiter Loop judgements have no limit. |
+| `testTimeout`   | `10m`              | How long the evidence-run command may run. No limit in an Arbiter Loop judgement.                         |
 | `judgementsDir` | `~/Documents/Committee` | Where judgements are written. `COMMITTEE_JUDGEMENTS` also sets it.                                  |
 | `browserProfiles` | `{"c1": "Committee Seat 1", "c2": "Committee Seat 2"}` | Research mode: the ego lite Profile each seat browses in, one per seat. Keep them signed out of every site. |
 | `models`        |                    | Every model you can use, by a short name. The roles below pick from it.                                  |
@@ -119,10 +119,13 @@ Check the model names against what your `claude` and `codex` accept before the f
    new evidence, and from round 3 say what we would observe if each side were right.
 6. **End.** Agreement, a round that moved nothing, or the round limit. Disputes about how to build
    something are settled by the growth rule.
-7. **Verdict.** The Arbiter writes `verdict.md` with a numbered `## Claims` list, each citing its
-   files, and runs `finish`. A strong model from the other family than the Arbiter audits each
-   claim alone, against only the lines it cites; answers whose quotes are not found do not count.
-   The audit is added to the bottom of `verdict.md`.
+7. **Verdict.** The Arbiter writes `verdict.md` with a `## Plan` (numbered items, each `agreed:`
+   or `waiting:` on the user, each naming the claims it rests on) and a numbered `## Claims` list,
+   each citing its files, and runs `finish`. A strong model from the other family than the Arbiter
+   audits each claim alone, against only the lines it cites; answers whose quotes are not found do
+   not count. If a claim under an agreed item is not Supported, the Arbiter gets one fix of that
+   claim's wording or citation and only it is audited again; an item still resting on a weak claim
+   waits for the user. The audit and the plan check are added to the bottom of `verdict.md`.
 
 ### Needs evidence
 

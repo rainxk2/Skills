@@ -169,7 +169,7 @@ test("a full judgement: rounds, handoff checks, evidence run, bonus round, audit
 
   write(
     path.join(dir, "verdict.md"),
-    `---\nstatus: converged\nrounds: 3 of 5\ndecided-by: evidence. The test showed no lost messages.\n---\n\nKeep the queue in memory.\n\n## Claims\n\n1. Only the worker reads the queue (src/worker.js:1-2).\n2. The test lost no messages (evidence-run/output.txt).\n3. A claim with no citation.\n`,
+    `---\nstatus: converged\nrounds: 3 of 5\ndecided-by: evidence. The test showed no lost messages.\n---\n\nKeep the queue in memory.\n\n## Plan\n\n1. agreed: Keep the queue in memory (claims 1, 2)\n\n## Claims\n\n1. Only the worker reads the queue (src/worker.js:1-2).\n2. The test lost no messages (evidence-run/output.txt).\n3. A claim with no citation.\n`,
   );
   const fin = s.run("finish", "--dir", dir);
   assert.equal(fin.ok, true, fin.lines.join("\n"));
@@ -177,6 +177,8 @@ test("a full judgement: rounds, handoff checks, evidence run, bonus round, audit
   const parsed = parseVerdict(verdict);
   assert.equal(parsed.fields.done, "true");
   assert.equal(parsed.fields.audit, "2 supported, 1 not checked");
+  assert.equal(parsed.fields.plan, "1 to build, 0 waiting on the user");
+  assert.match(verdict, /Plan check:\n\n- Built: item 1\./);
   assert.match(verdict, /## Audit[\s\S]*1\. Supported[\s\S]*3\. Not checked: the claim cites no evidence/);
   assert.ok(!existsSync(path.join(dir, "run.json")), "run.json is deleted on a clean finish");
   assert.ok(!existsSync(path.join(dir, ".audit")));
@@ -273,10 +275,15 @@ test("checker and auditor quotes that are not in the files do not count", () => 
   const r = s.run("round", "--dir", dir, "--round", "1");
   assert.deepEqual(r.failures, { c1: 2, c2: 2 });
   assert.match(read(dir, "round-1", "c1", "handoff.md"), /failed R1: the checker's quotes were not found/);
-  write(path.join(dir, "verdict.md"), "---\nstatus: converged\nrounds: 1 of 5\ndecided-by: agreement. Both agree.\n---\n\n## Claims\n\n1. The worker pops (src/worker.js).\n");
-  const fin = s.run("finish", "--dir", dir);
+  write(path.join(dir, "verdict.md"), "---\nstatus: converged\nrounds: 1 of 5\ndecided-by: agreement. Both agree.\n---\n\n## Plan\n\n1. agreed: Keep it (claims 1)\n\n## Claims\n\n1. The worker pops (src/worker.js).\n");
+  const first = s.run("finish", "--dir", dir);
+  assert.deepEqual(first.repair, [1], "an unconfirmed claim under an agreed item gets the one fix");
   assert.match(read(dir, "verdict.md"), /1\. Unconfirmed/);
+  const fin = s.run("finish", "--dir", dir);
   assert.equal(fin.ok, true);
+  const verdict = read(dir, "verdict.md");
+  assert.match(verdict, /1\. Unconfirmed: .*after the Arbiter's one fix/);
+  assert.match(verdict, /Waiting on the user: item 1, held by the audit: claim 1 unconfirmed/);
 });
 
 test("an auditor quote that keeps the line number still counts", () => {
@@ -284,10 +291,62 @@ test("an auditor quote that keeps the line number still counts", () => {
   s.scenario({ auditorNumbered: true });
   const dir = start(s);
   assert.equal(s.run("round", "--dir", dir, "--round", "1").ok, true);
-  write(path.join(dir, "verdict.md"), "---\nstatus: converged\nrounds: 1 of 5\ndecided-by: agreement. Both agree.\n---\n\n## Claims\n\n1. The worker pops (src/worker.js:1-2).\n");
+  write(path.join(dir, "verdict.md"), "---\nstatus: converged\nrounds: 1 of 5\ndecided-by: agreement. Both agree.\n---\n\n## Plan\n\nNothing to build.\n\n## Claims\n\n1. The worker pops (src/worker.js:1-2).\n");
   const fin = s.run("finish", "--dir", dir);
   assert.equal(fin.ok, true, fin.lines.join("\n"));
   assert.match(read(dir, "verdict.md"), /1\. Supported/);
+});
+
+test("the plan: each item agreed or waiting, built only when its claims pass the audit after one fix", () => {
+  const s = sandbox();
+  const dir = start(s);
+  assert.equal(s.run("round", "--dir", dir, "--round", "1").ok, true);
+  const head = "---\nstatus: conditional\nrounds: 1 of 5\ndecided-by: agreement on the queue; the retry limit depends on the user.\n---\n\nKeep the queue in memory.\n\n";
+  const claimsText = (c2) => `## Claims\n\n1. Only the worker reads the queue (src/worker.js:1-2).\n2. ${c2} (src/queue.js:1-3).\n3. Retries are not configured (src/worker.js:1-2).\n`;
+  const plan = "## Plan\n\n1. agreed: Keep the queue in memory (claims 1)\n2. agreed: Add a size cap (claims 1, 2)\n3. waiting: Choose the retry limit (claims 3)\n\n";
+  write(path.join(dir, "verdict.md"), `${head}## Claims\n\n1. x (src/worker.js).\n`);
+  assert.match(s.run("finish", "--dir", dir).lines.join("\n"), /add a "## Plan" section/);
+  write(path.join(dir, "verdict.md"), `${head}## Plan\n\n1. agreed: Keep it (claims 4)\n2. Something\n\n## Claims\n\n1. x (src/worker.js).\n`);
+  const bad = s.run("finish", "--dir", dir).lines.join("\n");
+  assert.match(bad, /plan item 1 cites claim 4/);
+  assert.match(bad, /plan item 2 must start with "agreed:"/);
+  assert.match(bad, /needs at least one "waiting:"/);
+
+  write(path.join(dir, "verdict.md"), `${head}${plan}${claimsText("The queue always keeps every message")}`);
+  const first = s.run("finish", "--dir", dir);
+  assert.equal(first.ok, true, first.lines.join("\n"));
+  assert.deepEqual(first.repair, [2]);
+  assert.match(first.next, /change only claim 2/);
+  assert.ok(existsSync(path.join(dir, "run.json")), "the judgement stays open for the one fix");
+  // The fix may touch only claim 2.
+  write(path.join(dir, "verdict.md"), `${head.replace("Keep the queue", "Keep the whole queue")}${plan}${claimsText("The queue keeps every message")}`);
+  assert.match(s.run("finish", "--dir", dir).lines[0], /changed outside claim 2/);
+  write(path.join(dir, "verdict.md"), `${head}${plan}${claimsText("The queue keeps every message")}`);
+  const before = s.calls().filter((c) => c.role === "verdict auditor").length;
+  const fin = s.run("finish", "--dir", dir);
+  assert.equal(fin.ok, true, fin.lines.join("\n"));
+  assert.equal(s.calls().filter((c) => c.role === "verdict auditor").length - before, 1, "only the fixed claim is audited again");
+  const verdict = read(dir, "verdict.md");
+  assert.equal(parseVerdict(verdict).fields.plan, "2 to build, 1 waiting on the user");
+  assert.match(verdict, /2\. Supported: .*after the Arbiter's one fix/);
+  assert.match(verdict, /- Built: item 1, 2\./);
+  assert.match(verdict, /- Waiting on the user: item 3\./);
+  assert.ok(!existsSync(path.join(dir, "run.json")));
+});
+
+test("a claim still unsupported after the fix holds only its own item", () => {
+  const s = sandbox();
+  const dir = start(s);
+  assert.equal(s.run("round", "--dir", dir, "--round", "1").ok, true);
+  const v = "---\nstatus: converged\nrounds: 1 of 5\ndecided-by: agreement. Both agree.\n---\n\n## Plan\n\n1. agreed: Keep the queue in memory (claims 1)\n2. agreed: Add a size cap (claims 2)\n\n## Claims\n\n1. Only the worker reads the queue (src/worker.js:1-2).\n2. The queue always keeps every message (src/queue.js:1-3).\n";
+  write(path.join(dir, "verdict.md"), v);
+  assert.deepEqual(s.run("finish", "--dir", dir).repair, [2]);
+  const fin = s.run("finish", "--dir", dir);
+  assert.equal(fin.ok, true, fin.lines.join("\n"));
+  const verdict = read(dir, "verdict.md");
+  assert.match(verdict, /- Built: item 1\./);
+  assert.match(verdict, /- Waiting on the user: item 2, held by the audit: claim 2 not supported \(the excerpt does not say always \(after the Arbiter's one fix\)\)/);
+  assert.equal(parseVerdict(verdict).fields.plan, "1 to build, 1 waiting on the user");
 });
 
 test("a needs-build test is built and reviewed through Orchestration on a kept branch, then run", () => {
