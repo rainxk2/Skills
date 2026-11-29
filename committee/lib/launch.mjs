@@ -9,6 +9,18 @@ import path from "node:path";
 import { expandHome } from "./config.mjs";
 import { codexHome, hitUsageLimit, redeemReset } from "./reset.mjs";
 
+// The project memory sits beside this skill when it is installed (../../project-memory). Without it,
+// agents simply get no memory note.
+const memory = await import(new URL("../../project-memory/lib/store.mjs", import.meta.url).href).catch(() => null);
+
+// Every agent of a repo that has a project memory is told where it is and may read its folder.
+function withMemory(opts) {
+  if (!memory || opts.noMemory) return opts;
+  const found = memory.findMemory([opts.cwd, ...(opts.addDirs || [])], opts.env || process.env);
+  if (!found) return opts;
+  return { ...opts, prompt: `${opts.prompt || ""}\n${memory.notice(found.file)}`, addDirs: [...(opts.addDirs || []), path.dirname(found.file)] };
+}
+
 // API-key Codex seats have no banked resets.
 const limitHit = (spec, res) => spec.family === "codex" && (spec.auth || "subscription") === "subscription" && hitUsageLimit(res.logFile);
 
@@ -286,7 +298,7 @@ export function agentLines(agents) {
 // every time, until it exits cleanly or isStopped() says the run was stopped. A command that cannot
 // start at all ("command not found") is a setup problem and is returned, not restarted.
 export async function runAgent(spec, given) {
-  const opts = { ...defaults, ...given };
+  const opts = withMemory({ ...defaults, ...given });
   for (let n = 0; ; n += 1) {
     // A short pause before a restart, so an agent that fails at once does not spin.
     if (n) await new Promise((r) => setTimeout(r, RESTART_PAUSE_MS));

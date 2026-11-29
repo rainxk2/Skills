@@ -24,7 +24,9 @@ const sources = { committee: here };
 if (existsSync(path.join(here, "..", "orchestration", "orchestrate.mjs"))) sources.orchestration = path.join(here, "..", "orchestration");
 // The Arbiter Loop drives both, so it comes along when Orchestration does.
 if (sources.orchestration && existsSync(path.join(here, "..", "arbiter-loop", "loop.mjs"))) sources["arbiter-loop"] = path.join(here, "..", "arbiter-loop");
-const marker = { committee: "committee.mjs", orchestration: "orchestrate.mjs", "arbiter-loop": "loop.mjs" };
+// Every runner reads the project memory through it, so it always comes along.
+if (existsSync(path.join(here, "..", "project-memory", "memory.mjs"))) sources["project-memory"] = path.join(here, "..", "project-memory");
+const marker = { committee: "committee.mjs", orchestration: "orchestrate.mjs", "arbiter-loop": "loop.mjs", "project-memory": "memory.mjs" };
 const { loadOrchestration } = sources.orchestration ? await import(pathToFileURL(path.join(sources.orchestration, "lib", "config.mjs")).href) : {};
 const { loadLoop } = sources["arbiter-loop"] ? await import(pathToFileURL(path.join(sources["arbiter-loop"], "loop.mjs")).href) : {};
 const check = process.argv.includes("--check");

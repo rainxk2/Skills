@@ -150,6 +150,9 @@ export async function runTask(ctx, task) {
 
   // 2. Implementer.
   const notesPath = path.join(td, "implementer.md");
+  // An Implementer that is unsure asks the Orchestrator here instead of guessing.
+  const questionPath = path.join(td, "question.md");
+  rmSync(questionPath, { force: true });
   for (let attempt = 0; ; attempt += 1) {
     if (stopped()) return end("stopped");
     if (attempt) await pause(RESTART_PAUSE_MS);
@@ -158,15 +161,19 @@ export async function runTask(ctx, task) {
       title: `Orchestration ${task.id} implementer`,
       cwd: wt,
       addDirs: [td],
-      prompt: implementerPrompt({ task, briefPath, worktree: wt, notesPath }),
+      prompt: implementerPrompt({ task, briefPath, worktree: wt, notesPath, questionPath }),
     });
     st.restarts = (st.restarts || 0) + (res.restarts || 0);
-    if (nonEmpty(notesPath) || dirty(wt) || head(wt) !== base) break;
+    if (nonEmpty(notesPath) || nonEmpty(questionPath) || dirty(wt) || head(wt) !== base) break;
     st.restarts += 1;
     st.lastRestart = `the implementer stopped without a result (${res.status}${res.detail ? `: ${res.detail}` : ""}). Log: ${res.logFile}`;
     save();
   }
   if (stopped()) return end("stopped");
+  if (nonEmpty(questionPath)) {
+    writeFileSync(path.join(td, "escalation.md"), readIf(questionPath));
+    return end("escalated", `the Implementer asked a question before building: ${path.join(td, "escalation.md")}`);
+  }
   commitAll(wt, `${task.id}: ${task.title}`);
   if (head(wt) === base) return end("escalated", `the implementer built nothing. Its notes: ${notesPath}`);
   st.lastAuthor = "implementer";

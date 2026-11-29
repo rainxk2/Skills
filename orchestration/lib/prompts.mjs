@@ -9,7 +9,7 @@ export const REPORT_RULES = {
   video: "a short screen recording (.webm or .mp4) of the changed behaviour, referenced from report.md",
 };
 
-export function implementerPrompt({ task, briefPath, worktree, notesPath }) {
+export function implementerPrompt({ task, briefPath, worktree, notesPath, questionPath }) {
   return list([
     "Role: orchestration implementer",
     `You build task ${task.id} ("${task.title}").`,
@@ -23,6 +23,7 @@ export function implementerPrompt({ task, briefPath, worktree, notesPath }) {
     "- Stay within the files the brief lists unless the change truly needs another one; say so in your notes if it does.",
     "- Never commit, push, merge, rebase or switch branches. The runner commits what you leave in the worktree.",
     "- If the brief cannot be built as written (it contradicts itself or the code, or needs a design decision nobody made), build nothing and explain why in your notes.",
+    questionPath ? `- When you are unsure about something the brief does not settle, do not guess. First look in the project memory, if the end of these instructions names one. If it does not answer it, build nothing: write your question and what you already checked to ${questionPath}, and stop. The Orchestrator answers it, and a fresh Implementer continues with the answer.` : null,
     "",
     `Your last step is writing ${notesPath}: what you changed, which checks you ran and their results, and anything left undone. Do not reply with a summary: the worktree and the notes are the result.`,
   ]);
@@ -50,7 +51,7 @@ export function reviewerPrompt({ task, letter, round, briefPath, worktree, check
     "1. Read the brief, then the change (git diff against the base, git log). Run every check command in the brief yourself, and do every manual check.",
     "2. Fix real defects and failing checks directly in the worktree, then test again. Keep going until you find nothing left to fix. Do not change things that are only a matter of taste: another reviewer will check your work, and style changes would go back and forth.",
     "3. Never commit, push, merge, rebase or switch branches. The runner commits what you leave and reads from git whether you changed anything.",
-    `4. If passing would need a different brief or different checks, the requirements contradict each other, or a design decision nobody made is needed, change nothing and write the question and your evidence to ${escalatePath}.`,
+    `4. If passing would need a different brief or different checks, the requirements contradict each other, or a design decision nobody made is needed, first look in the project memory, if the end of these instructions names one. If it does not answer it, change nothing and write the question and your evidence to ${escalatePath}. The Orchestrator answers it.`,
     "",
     `When you changed nothing, write the task report in ${reportDir} (outside the repository): report.md saying what was asked, what changed and the result, in plain words.${report.length ? " It must also include:" : ""}`,
     ...report.map((k) => `   - ${REPORT_RULES[k]}`),

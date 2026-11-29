@@ -27,6 +27,20 @@ Rules that hold the whole time:
 - Ask the user only at the start. After `build` starts, decide downstream choices (names, file
   placement, small library choices) yourself and write them into the plan.
 
+## Project memory
+
+The repo may have a project memory: its goal, where each part lives and how to reach it, the
+decisions already made and the work in progress. It is the `project-memory` skill installed beside
+this one (`../project-memory/SKILL.md`); read that skill once. Before you ask the user anything, run
+`node <project-memory skill>/memory.mjs show --repo <path>` and read it. Every Implementer, Reviewer
+and Merger is told where the memory is, so you need not copy it into the plan.
+
+You are one of the three that may change it. The runner keeps this run's line in Ongoing work
+itself. When the goal changes or you settle a decision, record it with `--as orchestrator --by
+run-NNN`. Before `build` starts, ask the user when it goes against an earlier entry (`--confirmed`).
+After `build` starts nobody is asked, so go with the new decision (`--unattended`) and name it in
+the final report.
+
 ## 1. Ask, then start
 
 Ask the user every question whose answer would change what gets built: what "done" means, what
@@ -121,6 +135,10 @@ task's result, or with "Still building" and where each task stands. Then run
 `build` lists every task's result. For an escalated task, read `tasks/<id>/escalation.md` (or the
 reason on its line):
 
+- An Implementer or Reviewer that was unsure is asking you. Look in the project memory first, then
+  the plan and the code, and decide. Write the answer into the task in `plan.md`, then run
+  `build --dir <folder> --retry <id>`: a fresh agent continues with your answer. If the answer is a
+  decision, also add it to the memory's Decisions.
 - An ordinary defect or a gap in the plan: fix the task in `plan.md`, then run
   `build --dir <folder> --retry <id>`. A retry starts from a fresh branch.
 - A question only the user or the Committee can answer: leave it escalated. It goes into the outcome.
