@@ -84,8 +84,6 @@ function start(s, planText) {
   assert.equal(r.ok, true, JSON.stringify(r));
   writeFileSync(path.join(r.dir, "request.md"), "Build the things.\n");
   writeFileSync(path.join(r.dir, "plan.md"), `# Plan\n\nTwo small things.\n\n${planText}`);
-  const p = s.run("plan", "--dir", r.dir);
-  assert.equal(p.ok, true, JSON.stringify(p));
   return r.dir;
 }
 
@@ -168,7 +166,7 @@ test("cross-review off: Reviewer A alone decides", () => {
   assert.deepEqual(reviews(s, "T001").map((c) => c.letter), ["A"]);
 });
 
-test("a reviewer's escalation ends the task as escalated and can be retried after a new plan check", () => {
+test("a reviewer's escalation ends the task as escalated and can be retried", () => {
   const s = sandbox();
   s.scenario({ escalate: ["T001-1"] });
   const dir = start(s, task("T001"));
@@ -241,31 +239,12 @@ test("failing check commands keep the task in review until the cap", () => {
   assert.equal(s.gh().prs.length, 0);
 });
 
-test("build refuses a plan that changed since its check, and plan reports real issues only", () => {
-  const s = sandbox();
-  s.scenario({ planIssues: [{ task: "T001", problem: "the check never fails", quote: "- check: node -e \"process.exit(0)\"" }, { task: "T001", problem: "made up", quote: "words not in the plan" }] });
-  const r = s.run("new", "--repo", s.repo, "--lead", "codex", "--title", "x");
-  writeFileSync(path.join(r.dir, "request.md"), "Do it.\n");
-  writeFileSync(path.join(r.dir, "plan.md"), task("T001"));
-  const p = s.run("plan", "--dir", r.dir);
-  assert.equal(p.issues, 1);
-  const check = readFileSync(path.join(r.dir, "plan-check.md"), "utf8");
-  assert.match(check, /the check never fails/);
-  assert.doesNotMatch(check, /made up/);
-  // The one plan checker the user picked (sol) checks, whatever the lead's family.
-  assert.equal(s.calls().find((c) => c.role === "plan checker").family, "codex");
-  writeFileSync(path.join(r.dir, "plan.md"), task("T001") + "\nMore.\n");
-  const b = s.run("build", "--dir", r.dir);
-  assert.equal(b.ok, false);
-  assert.match(b.lines[0], /changed since it was last checked/);
-});
-
 test("plan problems are reported before any agent starts", () => {
   const s = sandbox();
   const r = s.run("new", "--repo", s.repo, "--lead", "claude");
   writeFileSync(path.join(r.dir, "request.md"), "Do it.\n");
   writeFileSync(path.join(r.dir, "plan.md"), "## T001: No fields\n\n## T002: B\n- goal: x\n- files: /etc/passwd\n- depends: T009\n- check: true\n");
-  const p = s.run("plan", "--dir", r.dir);
+  const p = s.run("build", "--dir", r.dir);
   assert.equal(p.ok, false);
   const text = p.lines.join("\n");
   assert.match(text, /T001: missing "- goal:"/);

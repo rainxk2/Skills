@@ -1,5 +1,4 @@
-// Reads and checks plan.md, the lead's list of tasks. Plain code only: the plan check by a model from
-// the other family is done by the runner.
+// Reads and checks plan.md, the lead's list of tasks. Plain code only.
 //
 //   ## T001: Short title
 //   - goal: what this task must achieve
@@ -9,15 +8,10 @@
 //   - check: npm test -- src/a           (a command the runner runs; one line each, at least one)
 //   - check: manual: the page shows ...  (a check only the reviewers can do)
 //   Anything after the fields is context for the agents.
-import { createHash } from "node:crypto";
 
 export const REPORT_KINDS = ["screenshots", "diagram", "video"];
 
 const clean = (p) => p.trim().replace(/^`|`$/g, "").replace(/\\/g, "/").replace(/^\.\//, "");
-
-export function planHash(text) {
-  return createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex").slice(0, 16);
-}
 
 // Returns { intro, tasks: [{ id, title, goal, files, depends, report, checks: [{ command } | { manual }], context, text }] }.
 export function parsePlan(text) {
@@ -53,7 +47,7 @@ export function parsePlan(text) {
   return { intro, tasks };
 }
 
-// Returns a list of problems; empty means the plan may go to the plan check.
+// Returns a list of problems; empty means the plan may be built.
 export function checkPlan(plan, { taken = [] } = {}) {
   const problems = [];
   if (!plan.tasks.length) problems.push('no tasks: add at least one "## T001: Title" section');

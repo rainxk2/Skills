@@ -1,9 +1,8 @@
 ---
 name: orchestration
 description: >-
-  Build a decided plan as separate, reviewed PRs: the lead splits the work into tasks, a fresh
-  plan checker checks the plan's checks, each task is built and fixed by two reviewers until one
-  finds nothing to change, then merged as its own PR.
+  Build a decided plan as separate, reviewed PRs: the lead splits the work into tasks, each task
+  is built and fixed by two reviewers until one finds nothing to change, then merged as its own PR.
 user-invocable: true
 ---
 
@@ -80,24 +79,13 @@ Context the agents need: where the retry count lives, what must not change.
   the task cannot merge while one fails. Write checks that fail if the task is done wrong or only
   half done. `manual:` checks are for what no command can settle; the reviewers do them.
 
-Then run:
-
-```text
-node <skill>/orchestrate.mjs plan --dir <run folder>
-```
-
-It checks the plan's format, then the plan checker reads the request and the plan and
-lists checks that would not catch a wrong result. Read `plan-check.md`. Fix the plan where the
-checker is right and run `plan` again. When you are satisfied, run `build`. `build` refuses a plan
-that changed since it was last checked.
-
 ## 3. Build
 
 ```text
 node <skill>/orchestrate.mjs build --dir <run folder>
 ```
 
-It returns when every task has merged, failed, escalated or been skipped. It can take hours; let it
+It first checks `request.md` and the plan's format and lists any problem to fix. It returns when every task has merged, failed, escalated or been skipped. It can take hours; let it
 run. For each task the runner:
 
 1. makes a worktree on the task's own branch from the newest base,
@@ -114,7 +102,7 @@ run. For each task the runner:
 `build` lists every task's result. For an escalated task, read `tasks/<id>/escalation.md` (or the
 reason on its line):
 
-- An ordinary defect or a gap in the plan: fix the task in `plan.md`, run `plan`, then
+- An ordinary defect or a gap in the plan: fix the task in `plan.md`, then run
   `build --dir <folder> --retry <id>`. A retry starts from a fresh branch.
 - A question only the user or the Committee can answer: leave it escalated. It goes into the outcome.
 

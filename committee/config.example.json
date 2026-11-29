@@ -28,7 +28,6 @@
     "implementer": "astra",
     "reviewerA": "opus",
     "reviewerB": "sol",
-    "planChecker": "sol",
     "merger": "sonnet",
     "crossReview": true,
     "handoffCap": 5,
