@@ -2,7 +2,7 @@
 name: arbiter-loop
 description: >-
   Run a problem through a regular Committee judgement, then build what it agreed with
-  Orchestration, unattended. A new judgement opens only when the Orchestration lead writes down a
+  Orchestration, unattended. A new judgement opens only when the Orchestrator writes down a
   question the Committee must judge, up to the user's limit of judgements.
 user-invocable: true
 ---
@@ -11,8 +11,8 @@ user-invocable: true
 
 Run `/arbiter-loop <problem>` in Claude or `$arbiter-loop <problem>` in Codex. This conversation is
 the **Arbiter** of every judgement in the Loop, exactly as in the committee skill, and stays the
-Arbiter to the end. Each Orchestration run is led by a fresh Orchestrator agent the runner starts, on the model set in the settings; you never lead
-one and never read code.
+Arbiter to the end. Each Orchestration run is run by a fresh Orchestrator agent the runner starts, on the model set in
+the settings; you never run one and never read code.
 
 The runner is `loop.mjs` in this skill's folder. Call it as `node <this skill's folder>/loop.mjs`.
 Like the other runners it ends each answer with a `next:` line. Do what `next:` says.
@@ -63,8 +63,8 @@ node <skill>/loop.mjs next --dir <loop folder>
   changing and nothing is still working), run `loop.mjs restart --dir <loop folder> --agent <name>`.
   A crashed or restarted Orchestrator is started again and carries on the same run. Never end the
   Loop because something crashed.
-- If the lead wrote down a question for the Committee, `next` opens the next judgement. Judge it
-  the same way, from the question and the facts the lead gave, without asking the user anything.
+- If the Orchestrator wrote down a question for the Committee, `next` opens the next judgement. Judge it
+  the same way, from the question and the facts the Orchestrator gave, without asking the user anything.
   Then run `next` again.
 - The Loop ends when a run finishes with no question, or when it has used the user's number of
   judgements. A question past that limit goes to the user.

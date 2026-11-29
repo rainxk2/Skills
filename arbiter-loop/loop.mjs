@@ -47,7 +47,7 @@ function answer(ok, lines, next, data = {}) {
 // ---- settings ---------------------------------------------------------------------------------
 
 // The "loop" part of ~/.committee/config.json: how many judgements one Loop may hold. The model that
-// leads each Orchestration run is the Orchestrator, orchestration.orchestrator. There are no time
+// runs each Orchestration is the Orchestrator, orchestration.orchestrator. There are no time
 // limits: the Loop runs unattended.
 export const LOOP_DEFAULTS = { maxJudgements: 3, loopsDir: null };
 
@@ -58,15 +58,16 @@ export function loadLoop(env = process.env) {
   if (!orch.ok) return orch;
   const raw = loaded.config.loop && typeof loaded.config.loop === "object" ? loaded.config.loop : {};
   const loop = { ...LOOP_DEFAULTS, ...raw };
+  delete loop.lead;
   const errors = [];
   const models = loaded.config.models || {};
   // COMPAT(loop-lead): an older config names the Orchestrator as loop.lead; remove after 2027-03-01.
   const ref = loaded.config.orchestration?.orchestrator ?? raw.lead;
   if (ref === null || ref === undefined || ref === "") {
-    errors.push(`orchestration.orchestrator must name a model from models (${Object.keys(models).join(", ") || "none listed"}): the Orchestrator that leads each Orchestration run`);
-    loop.lead = null;
-  } else loop.lead = resolveRole(ref, models, "orchestration.orchestrator", errors);
-  if (loop.lead && !FAMILIES.includes(loop.lead.family)) errors.push('orchestration.orchestrator must be a "claude" or "codex" model');
+    errors.push(`orchestration.orchestrator must name a model from models (${Object.keys(models).join(", ") || "none listed"}): the Orchestrator that runs each Orchestration`);
+    loop.orchestrator = null;
+  } else loop.orchestrator = resolveRole(ref, models, "orchestration.orchestrator", errors);
+  if (loop.orchestrator && !FAMILIES.includes(loop.orchestrator.family)) errors.push('orchestration.orchestrator must be a "claude" or "codex" model');
   if (!Number.isInteger(loop.maxJudgements) || loop.maxJudgements < 1 || loop.maxJudgements > 10) errors.push("loop.maxJudgements must be a whole number from 1 to 10");
   if (errors.length) return { ok: false, file: loaded.file, errors };
   return { ok: true, file: loaded.file, config: loaded.config, loop };
@@ -228,11 +229,11 @@ function requestText(step, plan, verdictPath) {
   ].join("\n");
 }
 
-function leadPrompt({ repo, runDir, question }) {
+function orchestratorPrompt({ repo, runDir, question }) {
   return [
-    "Role: orchestration lead",
-    "You are the lead of an Orchestration run that the Arbiter Loop started. It runs unattended: nobody will answer a question, so never ask one.",
-    `- The orchestration skill (read it first and follow it as the lead): ${ORCH_SKILL}`,
+    "Role: Orchestrator",
+    "You are the Orchestrator of an Orchestration run that the Arbiter Loop started. It runs unattended: nobody will answer a question, so never ask one.",
+    `- The orchestration skill (read it first and follow it as the one in charge of the run): ${ORCH_SKILL}`,
     `- The runner: node "${ORCHESTRATE}"`,
     `- Repository: ${repo}`,
     `- Your run folder, already created: ${runDir}. request.md in it is written and final: never change it.`,
@@ -274,7 +275,7 @@ async function cmdNext() {
   saveLoop(dir, state);
   if (!plan.build.length) return end(dir, state, `judgement ${i + 1} left nothing to build`);
 
-  const made = runner(ORCHESTRATE, ["new", "--repo", state.repo, "--lead", s.loop.lead.family, "--title", `${state.title} j${i + 1}`, ...(state.base ? ["--base", state.base] : [])]);
+  const made = runner(ORCHESTRATE, ["new", "--repo", state.repo, "--lead", s.loop.orchestrator.family, "--title", `${state.title} j${i + 1}`, ...(state.base ? ["--base", state.base] : [])]);
   if (!made.ok) return answer(false, ["Orchestration could not start:", ...made.lines], `${made.next || "ask the user to fix it."} Then run: ${cmdLine("next", dir)}`);
   writeFileSync(path.join(made.dir, "request.md"), requestText(step, plan, verdictPath));
   mkdirSync(passDir(dir, i), { recursive: true });
@@ -289,30 +290,30 @@ async function cmdNext() {
 async function runLead(dir, state, i, s) {
   const step = state.steps[i];
   trackStarts((pid) => {
-    state.leadPid = pid;
+    state.orchestratorPid = pid;
     saveLoop(dir, state);
   });
   for (let n = 0; !existsSync(path.join(step.run, "outcome.md")) && !loadLoopState(dir)?.stopped; n += 1) {
     if (n) await new Promise((r) => setTimeout(r, Number(process.env.COMMITTEE_RESTART_PAUSE_MS ?? 5000)));
     const res = await runOnceLead(dir, state, i, s, n);
-    step.leadLog = res.logFile;
+    step.orchestratorLog = res.logFile;
   }
-  delete state.leadPid;
+  delete state.orchestratorPid;
   saveLoop(dir, state);
   return afterRun(dir, state, i);
 }
 
 function runOnceLead(dir, state, i, s, n) {
   const step = state.steps[i];
-  return runAgent(s.loop.lead, {
+  return runAgent(s.loop.orchestrator, {
     launcher: s.config.launcher,
     name: `loop${pad(state.loop)}-orchestrator-${i + 1}${n ? `-again${n}` : ""}`,
-    title: `Loop ${pad(state.loop)} lead ${i + 1}`,
+    title: `Loop ${pad(state.loop)} Orchestrator ${i + 1}`,
     label: `loop${pad(state.loop)}`,
     cwd: step.run,
     addDirs: [state.repo, dir],
-    profile: "lead",
-    prompt: leadPrompt({ repo: state.repo, runDir: step.run, question: questionPath(dir, i) }),
+    profile: "orchestrator",
+    prompt: orchestratorPrompt({ repo: state.repo, runDir: step.run, question: questionPath(dir, i) }),
     timeoutMs: null,
     registry: registryDir(dir),
     isStopped: () => Boolean(loadLoopState(dir)?.stopped),
@@ -321,7 +322,7 @@ function runOnceLead(dir, state, i, s, n) {
 
 function afterRun(dir, state, i) {
   const step = state.steps[i];
-  if (state.leadPid && alive(state.leadPid)) return answer(false, [`The Orchestration lead for judgement ${i + 1} is still running (process ${state.leadPid}).`], "wait for it; do not start a second one.");
+  if (state.orchestratorPid && alive(state.orchestratorPid)) return answer(false, [`The Orchestrator for judgement ${i + 1} is still running (process ${state.orchestratorPid}).`], "wait for it; do not start a second one.");
   if (state.stopped) return end(dir, state, "it was stopped");
   const outcome = readIfExists(path.join(step.run, "outcome.md"));
   if (!outcome) return runLead(dir, state, i, settings() || {});
@@ -335,15 +336,15 @@ function afterRun(dir, state, i) {
   step.question = qPath;
   saveLoop(dir, state);
   if (state.steps.length >= state.maxJudgements) {
-    addWaiting(dir, `The Orchestration lead's question after judgement ${i + 1}`, [`The Loop had already used its ${state.maxJudgements} judgements. The question (${qPath}):`, "", ...question.split("\n").map((l) => `> ${l}`)]);
-    return end(dir, state, `the lead asked the Committee a question, but the Loop had used its ${state.maxJudgements} judgements`);
+    addWaiting(dir, `The Orchestrator's question after judgement ${i + 1}`, [`The Loop had already used its ${state.maxJudgements} judgements. The question (${qPath}):`, "", ...question.split("\n").map((l) => `> ${l}`)]);
+    return end(dir, state, `the Orchestrator asked the Committee a question, but the Loop had used its ${state.maxJudgements} judgements`);
   }
   const started = startJudgement(dir, state);
   if (started.refused) return end(dir, state, `the next judgement could not start: ${started.refused.lines.join(" ")}`);
   return answer(
     true,
-    [`Orchestration run ${path.basename(step.run)} finished (${step.outcome}). The lead asked the Committee a question: ${qPath}`, `Judgement ${state.steps.length} of ${state.maxJudgements}: ${started.step.judgement}`],
-    `judge the question in ${qPath} as the committee skill says, but ask the user nothing: the Loop is unattended. Write round-1/document.md from the question and the facts the lead gave, with their files in "## Evidence". ${started.next} When finish has run, run: ${cmdLine("next", dir)}`,
+    [`Orchestration run ${path.basename(step.run)} finished (${step.outcome}). The Orchestrator asked the Committee a question: ${qPath}`, `Judgement ${state.steps.length} of ${state.maxJudgements}: ${started.step.judgement}`],
+    `judge the question in ${qPath} as the committee skill says, but ask the user nothing: the Loop is unattended. Write round-1/document.md from the question and the facts the Orchestrator gave, with their files in "## Evidence". ${started.next} When finish has run, run: ${cmdLine("next", dir)}`,
     { judgement: started.step.judgement },
   );
 }
@@ -362,7 +363,7 @@ function cmdStop() {
   if (!dir) return;
   state.stopped = true;
   saveLoop(dir, state);
-  if (state.leadPid) killTree(state.leadPid);
+  if (state.orchestratorPid) killTree(state.orchestratorPid);
   const step = state.steps[state.steps.length - 1];
   if (step?.run && existsSync(path.join(step.run, "run.json"))) runner(ORCHESTRATE, ["stop", "--dir", step.run]);
   else if (step && existsSync(path.join(step.judgement, "run.json"))) runner(COMMITTEE, ["stop", "--dir", step.judgement]);

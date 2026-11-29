@@ -15,9 +15,9 @@ the committee: `node committee/install.mjs`.
 3. **Hand on.** `loop.mjs next` builds only the agreed items whose claims all passed the audit
    (after the Arbiter's one fix). Waiting items and items the audit held go to `waiting.md`.
    A fresh Orchestrator (the `orchestration.orchestrator` model, set on the Orchestration tab) builds the rest as reviewed PRs. If the
-   Committee's evidence test built code on a kept branch, the lead may reuse it or start fresh.
+   Committee's evidence test built code on a kept branch, the Orchestrator may reuse it or start fresh.
 4. **Repeat only on a question.** If a task escalates on a question the Committee can judge, the
-   lead writes it to `pass-N/question.md` and the Loop opens the next judgement on it. Without a
+   Orchestrator writes it to `pass-N/question.md` and the Loop opens the next judgement on it. Without a
    question the Loop ends. It never holds more than `loop.maxJudgements` judgements; a question past
    that goes to `waiting.md`.
 
@@ -39,7 +39,7 @@ There are no time limits. Orchestration's own agents keep the limits in the Orch
 Loop/<repo>/loop-NNN/
   loop.json        each judgement, what it built, the Orchestration run and its outcome
   waiting.md       what the Loop did not build and why: it needs the user
-  pass-N/question.md   the lead's question for the next judgement, when there is one
+  pass-N/question.md   the Orchestrator's question for the next judgement, when there is one
 ```
 
 Judgements and Orchestration runs stay in their own folders (`Committee/`, `Orchestration/`).
