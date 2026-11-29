@@ -35,6 +35,8 @@ function checkAgent(spec, where, errors) {
   if (typeof spec.model !== "string" || !/^[A-Za-z0-9._:/[\]-]+$/.test(spec.model)) errors.push(`${where}.model must be a model name such as "opus" or "gpt-6.2-astra"`);
   if (spec.effort !== undefined && !EFFORTS.includes(spec.effort)) errors.push(`${where}.effort must be one of ${EFFORTS.join(", ")}`);
   if (spec.fast !== undefined && typeof spec.fast !== "boolean") errors.push(`${where}.fast must be true or false`);
+  // Claude fast mode turns on without usage credits but does nothing, so it is not offered.
+  if (spec.family === "claude" && spec.fast) errors.push(`${where}.fast must be false: fast mode is not available for Claude models`);
   if (spec.auth !== undefined && !["subscription", "api"].includes(spec.auth)) errors.push(`${where}.auth must be "subscription" or "api"`);
   if (spec.home !== undefined && typeof spec.home !== "string") errors.push(`${where}.home must be a folder path`);
   if (spec.env !== undefined && (typeof spec.env !== "object" || Array.isArray(spec.env))) errors.push(`${where}.env must be an object of NAME: value`);
@@ -61,6 +63,27 @@ export function loadConfig(env = process.env) {
     ...raw,
   };
   const errors = [];
+  // Roles name a model from `models` ("seats": { "c1": "opus" }) or give one inline.
+  const models = config.models && typeof config.models === "object" && !Array.isArray(config.models) ? config.models : {};
+  for (const [name, spec] of Object.entries(models)) checkAgent(spec, `models.${name}`, errors);
+  const pick = (ref, where) => {
+    if (typeof ref !== "string") return ref;
+    if (!models[ref]) errors.push(`${where} names "${ref}", which is not in models (${Object.keys(models).join(", ") || "none listed"})`);
+    return models[ref] ? { ...models[ref] } : null;
+  };
+  const roles = [];
+  for (const [group, keys] of [["seats", ["c1", "c2"]], ["checkers", FAMILIES], ["auditors", FAMILIES]]) {
+    config[group] = { ...(config[group] || {}) };
+    for (const key of keys) {
+      config[group][key] = pick(config[group][key], `${group}.${key}`);
+      roles.push([config[group][key], `${group}.${key}`]);
+    }
+  }
+  config.tester = pick(config.tester, "tester");
+  roles.push([config.tester, "tester"]);
+  if (config.launcher === "paseo") {
+    for (const [spec, where] of roles) if (spec && spec.fast) errors.push(`${where}: fast mode works only with the cli launcher`);
+  }
   if (!LAUNCHERS.includes(config.launcher)) errors.push(`launcher must be one of ${LAUNCHERS.join(", ")}`);
   if (!Number.isInteger(config.maxRounds) || config.maxRounds < 3 || config.maxRounds > 10) errors.push("maxRounds must be a whole number from 3 to 10");
   if (typeof config.assumeGrowth !== "boolean") errors.push("assumeGrowth must be true or false");
@@ -71,12 +94,7 @@ export function loadConfig(env = process.env) {
       errors.push(`${key}: ${e.message}`);
     }
   }
-  for (const seat of ["c1", "c2"]) checkAgent(config.seats && config.seats[seat], `seats.${seat}`, errors);
-  for (const family of FAMILIES) {
-    checkAgent(config.checkers && config.checkers[family], `checkers.${family}`, errors);
-    checkAgent(config.auditors && config.auditors[family], `auditors.${family}`, errors);
-  }
-  checkAgent(config.tester, "tester", errors);
+  for (const [spec, where] of roles) if (typeof spec === "object") checkAgent(spec, where, errors);
   for (const family of FAMILIES) {
     for (const group of ["checkers", "auditors"]) {
       const spec = config[group] && config[group][family];

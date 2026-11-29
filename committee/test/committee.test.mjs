@@ -109,6 +109,9 @@ test("a full judgement: rounds, handoff checks, evidence run, bonus round, audit
   const codexMember = members.find((c) => c.family === "codex");
   assert.ok(!codexMember.args.includes("--add-dir"), "a Codex member gets no extra writable folder");
   assert.ok(codexMember.args.includes("service_tier=fast"));
+  assert.ok(codexMember.args.includes("features.fast_mode=true"));
+  assert.ok(!claudeMember.args.includes("--settings"), "Claude fast mode is never turned on");
+  assert.equal(claudeMember.args[claudeMember.args.indexOf("--model") + 1], "claude-opus-5-5");
   const checkers = calls1.filter((c) => c.role === "handoff checker");
   assert.deepEqual(checkers.map((c) => c.family).sort(), ["claude", "codex"], "each seat is checked by the other family");
   const apiChecker = checkers.find((c) => c.family === "codex");
@@ -279,6 +282,26 @@ test("installer keeps an older committee skill unless told to replace it", () =>
   assert.ok(!existsSync(path.join(old, "test")), "tests are not installed");
   r = spawnSync(process.execPath, [installer, "--check"], { env: s.env, encoding: "utf8" });
   assert.equal(r.status, 0, r.stdout);
+});
+
+test("config: named models, Claude fast locked off, fast needs the cli launcher", () => {
+  const s = sandbox();
+  const cfgFile = path.join(s.env.COMMITTEE_HOME, "config.json");
+  const base = JSON.parse(readFileSync(cfgFile, "utf8"));
+  const check = (changes) => {
+    writeFileSync(cfgFile, JSON.stringify({ ...base, ...changes }));
+    return s.run("new", "--repo", s.repo, "--arbiter", "claude");
+  };
+  assert.equal(check({}).ok, true);
+  assert.equal(check({ checkers: { claude: "luna-subscription", codex: "haiku" } }).ok, true, "Luna can still run on the subscription");
+  let r = check({ models: { ...base.models, opus: { ...base.models.opus, fast: true } } });
+  assert.match(r.lines.join("\n"), /models.opus.fast must be false: fast mode is not available for Claude models/);
+  r = check({ seats: { c1: "gemini", c2: "astra" } });
+  assert.match(r.lines.join("\n"), /seats.c1 names "gemini", which is not in models/);
+  r = check({ launcher: "paseo" });
+  assert.match(r.lines.join("\n"), /seats.c2: fast mode works only with the cli launcher/);
+  r = check({ checkers: { claude: "opus", codex: "haiku" } });
+  assert.match(r.lines.join("\n"), /checkers.claude must be a codex model/);
 });
 
 test("plain checks", () => {

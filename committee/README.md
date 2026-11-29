@@ -48,35 +48,48 @@ does not know which model sits in which seat. Set `COMMITTEE_CONFIG` to use anot
 | `memberTimeout` | `45m`              | How long one member, checker or auditor may run.                                                         |
 | `testTimeout`   | `10m`              | How long the evidence-run command may run.                                                               |
 | `judgementsDir` | `~/Documents/Committee` | Where judgements are written. `COMMITTEE_JUDGEMENTS` also sets it.                                  |
+| `models`        |                    | Every model you can use, by a short name. The roles below pick from it.                                  |
 | `seats.c1`, `seats.c2` |             | The two members. Use one Claude and one Codex model for independent views.                               |
 | `checkers.claude`, `checkers.codex` | | Checks a seat's handoff notes. `checkers.claude` checks the Claude seat, so it must be a Codex model, and the other way round. |
 | `auditors.claude`, `auditors.codex` | | Audits the verdict. `auditors.claude` is used when the Arbiter is Claude, so it must be a Codex model. Use a strong model. |
 | `tester`        |                    | Prepares the evidence-run test in a throwaway copy of the repository.                                    |
 
-Each agent is an object:
+A role names a model from `models`, so switching a seat is a one-word change:
 
 ```json
-{ "family": "codex", "model": "gpt-6.2-astra", "effort": "high", "fast": true, "auth": "subscription" }
+"models": {
+  "astra": { "family": "codex", "model": "gpt-6.2-astra", "effort": "high", "fast": true },
+  "luna": { "family": "codex", "model": "gpt-6-luna", "fast": true, "auth": "api", "home": "~/.codex-api" },
+  "opus": { "family": "claude", "model": "claude-opus-5-5", "effort": "high" }
+},
+"seats": { "c1": "opus", "c2": "astra" }
 ```
+
+`config.example.json` lists Astra, Sol, Luna, Opus, Sonnet, Haiku and Fable. Luna is listed
+twice: `luna` on the API key (the default for the checker) and `luna-subscription` on your Codex
+login. A role can also hold a model object directly instead of a name.
+
+Each model has:
 
 - `family`: `claude` or `codex`. `model`: the name the CLI takes with `--model` / `-m`.
 - `effort`: `low`, `medium`, `high`, `xhigh` or `max`. Left out, the CLI's default.
-- `fast`: Codex priority tier (`service_tier=fast`) or Claude fast mode. Claude fast mode needs
-  usage credits, so it is off in the example. The `paseo` launcher refuses it.
+- `fast`: Codex only. Turns on the Codex fast tier (`-c service_tier=fast`, with
+  `features.fast_mode=true` so a user setting cannot quietly switch it off). Claude fast mode turns
+  on without usage credits but does nothing, so `fast: true` on a Claude model is refused. Fast
+  works with the `cli` launcher only; the `paseo` launcher refuses it.
 - `auth`: `subscription` (default) or `api`. A subscription agent never sees `ANTHROPIC_API_KEY`,
   `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY` or `CODEX_API_KEY`, even if they are set, so it cannot
   fall onto API billing by accident. An `api` agent keeps them.
 - `home`: a separate login folder, set as `CLAUDE_CONFIG_DIR` (Claude) or `CODEX_HOME` (Codex). Use
-  it to run one agent on an API key while the rest use your subscription:
-  `CODEX_HOME=~/.codex-api codex login --with-api-key`, then `"auth": "api", "home": "~/.codex-api"`.
+  it to run a model on an API key while the rest use your subscription. Set it up once with
+  `CODEX_HOME=~/.codex-api codex login --with-api-key`; your normal `~/.codex` login is untouched.
 - `env`: extra environment variables. `${NAME}` is filled from your own environment, so keys stay
   out of the file: `"env": { "OPENAI_API_KEY": "${MY_WORK_KEY}" }`.
 - `args`: extra command-line arguments, added at the end.
 - `paseoProvider`, `paseoMode`: with the `paseo` launcher, the provider and mode names Paseo uses
   when they differ from the family.
 
-The model names in `config.example.json` are a starting point. Check them against what your
-`claude` and `codex` accept before the first judgement.
+Check the model names against what your `claude` and `codex` accept before the first judgement.
 
 ## How a judgement runs
 

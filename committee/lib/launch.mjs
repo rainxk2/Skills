@@ -79,7 +79,7 @@ export function hasSkill(spec, name, env = process.env) {
 
 // Permission profiles. "analyst" reads anything and writes only its own working folder; "tester"
 // works inside a throwaway git worktree and may run commands there.
-function cliArgs(spec, { profile, cwd, addDirs, settingsFile }) {
+function cliArgs(spec, { profile, cwd, addDirs }) {
   if (spec.family === "claude") {
     const args = ["-p", "--model", spec.model, "--no-session-persistence"];
     if (spec.effort) args.push("--effort", spec.effort);
@@ -94,12 +94,13 @@ function cliArgs(spec, { profile, cwd, addDirs, settingsFile }) {
       );
     }
     for (const d of addDirs) args.push("--add-dir", d);
-    if (settingsFile) args.push("--settings", settingsFile);
     return [...args, ...(spec.args || [])];
   }
   const args = ["exec", "--skip-git-repo-check", "-m", spec.model, "-s", "workspace-write", "-C", cwd];
   if (spec.effort) args.push("-c", `model_reasoning_effort=${spec.effort}`);
-  if (spec.fast) args.push("-c", "service_tier=fast");
+  // "fast" is the tier name every Codex version accepts (newer ones send it as "priority"). The
+  // feature switch is on by default, but a user config can turn it off, which would drop the tier.
+  if (spec.fast) args.push("-c", "service_tier=fast", "-c", "features.fast_mode=true");
   // Codex reads the whole disk in any sandbox; --add-dir would make a folder writable, so only the
   // tester gets it (for the evidence-run folder it writes its command into).
   if (profile === "tester") for (const d of addDirs) args.push("--add-dir", d);
@@ -148,12 +149,7 @@ function waitExit(child, log, timeoutMs) {
 }
 
 function runCli(spec, opts) {
-  let settingsFile = null;
-  if (spec.family === "claude" && spec.fast) {
-    settingsFile = path.join(opts.logDir, `${opts.name}.settings.json`);
-    writeFileSync(settingsFile, JSON.stringify({ fastMode: true }));
-  }
-  const args = cliArgs(spec, { ...opts, settingsFile });
+  const args = cliArgs(spec, opts);
   const { child, log } = startProcess(binary(spec.family, opts.env), args, { cwd: opts.cwd, env: agentEnv(spec, opts.env), stdin: opts.prompt, logFile: opts.logFile });
   if (opts.onStart) opts.onStart({ pid: child.pid });
   return waitExit(child, log, opts.timeoutMs);
@@ -162,7 +158,6 @@ function runCli(spec, opts) {
 // Paseo takes the prompt as a command-line argument, so the full prompt goes in a file beside the
 // agent and the argument only points at it.
 async function runPaseo(spec, opts) {
-  if (spec.fast) return { status: "error", detail: "fast mode is not supported through the paseo launcher" };
   const promptFile = path.join(opts.cwd, `${opts.name}.prompt.md`);
   writeFileSync(promptFile, opts.prompt);
   const provider = spec.paseoProvider || spec.family;
