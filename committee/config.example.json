@@ -6,6 +6,7 @@
   "testTimeout": "10m",
   "judgementsDir": null,
   "browserProfiles": { "c1": "Committee Seat 1", "c2": "Committee Seat 2" },
+  "researchMode": false,
   "humanizerSkill": "",
   "models": {
     "astra": { "family": "codex", "model": "gpt-6.2-astra", "effort": "high", "fast": true, "auth": "subscription", "cost": 90 },

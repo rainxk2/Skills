@@ -409,6 +409,20 @@ test("config: named models, Claude fast locked off, fast needs the cli launcher"
   assert.match(r.lines.join("\n"), /must be different Profiles/);
 });
 
+test("mode: the panel's Research mode switch picks the mode", () => {
+  const s = sandbox();
+  const cfgFile = path.join(s.env.COMMITTEE_HOME, "config.json");
+  const base = JSON.parse(readFileSync(cfgFile, "utf8"));
+  assert.match(s.run("mode").lines[0], /Research mode is off/);
+  writeFileSync(cfgFile, JSON.stringify({ ...base, researchMode: true, writer: "sonnet" }));
+  assert.match(s.run("mode").lines[0], /Research mode is on/);
+  const r = s.run("new", "--arbiter", "claude", "--title", "q");
+  assert.equal(r.ok, true);
+  assert.equal(JSON.parse(readFileSync(path.join(r.dir, "run.json"), "utf8")).mode, "research");
+  writeFileSync(cfgFile, JSON.stringify({ ...base, researchMode: "yes" }));
+  assert.match(s.run("mode").lines.join("\n"), /researchMode must be true or false/);
+});
+
 test("plain checks", () => {
   assert.deepEqual(splitLines("src/a.ts:12-30"), { file: "src/a.ts", start: 12, end: 30, ranges: [[12, 30]] });
   assert.deepEqual(splitLines("src/a.ts#L5-L9"), { file: "src/a.ts", start: 5, end: 9, ranges: [[5, 9]] });
