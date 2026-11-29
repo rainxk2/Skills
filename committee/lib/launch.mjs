@@ -7,6 +7,10 @@ import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rm
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expandHome } from "./config.mjs";
+import { codexHome, hitUsageLimit, redeemReset } from "./reset.mjs";
+
+// API-key Codex seats have no banked resets.
+const limitHit = (spec, res) => spec.family === "codex" && (spec.auth || "subscription") === "subscription" && hitUsageLimit(res.logFile);
 
 const live = new Set();
 let tracker = null;
@@ -289,6 +293,11 @@ export async function runAgent(spec, given) {
     const name = n ? `${opts.name}-restart${n}` : opts.name;
     const res = await runOnce(spec, { ...opts, name });
     const crashed = takeRestartMark(opts.registry, name) || (res.status === "exited" && res.code !== 0);
+    if (crashed && limitHit(spec, res)) {
+      // A Codex sign-in that ran out of usage: spend one banked reset, then restart as for a crash.
+      const outcome = await redeemReset({ home: codexHome(spec, opts.env), bin: binary("codex", opts.env), env: opts.env || process.env });
+      console.error(`${name}: hit the Codex usage limit; banked reset: ${outcome}`);
+    }
     if (!crashed || (opts.isStopped && opts.isStopped())) return { ...res, restarts: n };
   }
 }
