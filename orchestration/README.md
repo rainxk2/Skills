@@ -2,12 +2,12 @@
 
 Builds a decided plan as separate pull requests. You give it a Committee verdict, a plan or plain
 words. The chat you start it from (the **lead**) reads the code, splits the work into tasks and
-writes each task's checks. A model from the other family checks those checks before anything is
+writes each task's checks. A fresh plan checker checks those checks before anything is
 built. Then, for each task:
 
 1. the **Implementer** builds it on its own branch, and the runner runs the checks itself,
-2. **Reviewer A** (the other family) fixes until it finds nothing left,
-3. **Reviewer B** (the other family again, fresh) must find nothing to change. If it fixes
+2. **Reviewer A** fixes until it finds nothing left,
+3. **Reviewer B** (fresh) must find nothing to change. If it fixes
    something, the work goes back to A. Git decides whether a reviewer changed anything,
 4. the **Merger** writes the PR in your language and style, and the runner opens and merges it.
 
@@ -38,8 +38,8 @@ The `orchestration` section of `~/.committee/config.json` (edited from the setti
 
 | Setting | Means |
 | --- | --- |
-| `implementer`, `reviewerA`, `reviewerB`, `merger` | A model from `models`. Reviewer A must be from the other family than the Implementer, and Reviewer B from the other family than A. |
-| `planCheckers` | Who checks the plan, by the lead's family: `claude` names the model that checks a Claude lead (a Codex model), and the other way round. |
+| `implementer`, `reviewerA`, `reviewerB`, `merger` | A model from `models`. Any family: picking a model never blocks. |
+| `planChecker` | Who checks the plan. Any model. |
 | `crossReview` | `false` lets Reviewer A decide alone. Default `true`. |
 | `handoffCap` | How many times work may pass between the reviewers before the task stops. |
 | `parallel` | How many tasks may build at once. |

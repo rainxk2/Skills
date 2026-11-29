@@ -178,7 +178,7 @@ async function cmdPlan() {
     let reply = null;
     for (let attempt = 0; attempt < 2 && !reply; attempt += 1) {
       rmSync(answerPath, { force: true });
-      await runAgent(s.orch.planCheckers[run.lead], {
+      await runAgent(s.orch.planChecker, {
         launcher: s.config.launcher,
         name: `orch${run.run}-plan-check-${attempt}`,
         title: `Orchestration ${pad(run.run)} plan check`,
@@ -203,7 +203,7 @@ async function cmdPlan() {
     const md = [
       "# Plan check",
       "",
-      `Plan version ${planHash(text)}. Checked by a model from the other family than the lead.`,
+      `Plan version ${planHash(text)}. Checked by a fresh plan checker.`,
       "",
       counted.length ? counted.map((i, k) => `${k + 1}. ${i.task}: ${i.problem}\n   > ${i.quote.trim()}`).join("\n") : "No issues: every task's checks would catch a wrong result.",
       issues.length > counted.length ? `\n${issues.length - counted.length} issue(s) left out because the plan line they quoted was not found.` : "",

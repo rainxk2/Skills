@@ -145,7 +145,7 @@ export async function evidenceRun({ dir, run, cfg, fields, env }) {
     const output = readFileSync(outputPath, "utf8");
     const answerPath = path.join(erDir, "interpretation.json");
     const answer = await ask(
-      cfg.checkers[run.arbiter],
+      cfg.checker,
       cfg,
       {
         name: `j${pad(run.judgement)}-interpreter`,
@@ -217,7 +217,7 @@ export async function audit({ dir, run, cfg, body, env, only = null }) {
       writeFileSync(excerptsPath, found.map((p) => `## ${p.ex.file} (lines ${p.ex.from}-${p.ex.to})\n\n\`\`\`\n${p.ex.text}\n\`\`\`\n`).join("\n"));
       const answerPath = path.join(tmp, `audit-${c.n}.json`);
       const answer = await ask(
-        cfg.auditors[run.arbiter],
+        cfg.auditor,
         cfg,
         {
           name: `j${pad(run.judgement)}-audit-${c.n}`,

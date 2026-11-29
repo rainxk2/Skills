@@ -1,8 +1,8 @@
 // One task from branch to merged PR, and the scheduler that runs tasks side by side.
 //
 // Per task: a fresh worktree on its own branch, the Implementer, the runner's own run of the checks,
-// then review rounds. Reviewer A (other family than the Implementer) fixes until it finds nothing;
-// Reviewer B (other family than A) must then find nothing to change. A round "changed nothing" when
+// then review rounds. Reviewer A fixes until it finds nothing; Reviewer B must then find nothing to
+// change. The models are the user's choice (another family tends to catch more, but nothing requires it). A round "changed nothing" when
 // HEAD did not move and the worktree is clean: the runner reads that from git. Each move from one
 // reviewer to the other is a handoff, and the operator caps them. A task that passes is written up by
 // the Merger, opened as a PR against the base branch and merged, one merge at a time.
@@ -152,7 +152,7 @@ export async function runTask(ctx, task) {
   if (stopped()) return end("stopped");
   commitAll(wt, `${task.id}: ${task.title}`);
   if (head(wt) === base) return end("escalated", `the implementer built nothing. Its notes: ${notesPath}`);
-  st.lastAuthor = orch.implementer.family;
+  st.lastAuthor = "implementer";
   save();
   await runChecks(ctx, task, wt);
 
@@ -216,17 +216,17 @@ export async function runTask(ctx, task) {
     previousNote = nonEmpty(notePath) ? notePath : null;
     conflict = null;
     if (changed) {
-      st.lastAuthor = spec.family;
+      st.lastAuthor = letter;
       cleanSince = new Set();
       nextLetter = letter === "A" ? "B" : "A";
       save();
       await runChecks(ctx, task, wt);
       continue;
     }
-    cleanSince.add(spec.family);
+    cleanSince.add(letter);
     nextLetter = letter === "A" ? "B" : "A";
-    // A clean round passes only once both reviewers have looked (with cross-review on) and someone
-    // other than the last change's family has found nothing to change since it.
+    // A clean round passes only once both reviewers have looked (with cross-review on) and a reviewer
+    // other than the one who made the last change has found nothing to change since it.
     const eligible = !cross || (seen.has("A") && seen.has("B") && [...cleanSince].some((f) => f !== st.lastAuthor || st.lastAuthor === "runner"));
     if (!eligible) continue;
     const missing = ctx.noMerge ? [] : missingReport(rd, task.report);

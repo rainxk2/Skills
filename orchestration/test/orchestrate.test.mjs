@@ -252,8 +252,8 @@ test("build refuses a plan that changed since its check, and plan reports real i
   const check = readFileSync(path.join(r.dir, "plan-check.md"), "utf8");
   assert.match(check, /the check never fails/);
   assert.doesNotMatch(check, /made up/);
-  // The lead is a codex model, so a claude model checked the plan.
-  assert.equal(s.calls().find((c) => c.role === "plan checker").family, "claude");
+  // The one plan checker the user picked (sol) checks, whatever the lead's family.
+  assert.equal(s.calls().find((c) => c.role === "plan checker").family, "codex");
   writeFileSync(path.join(r.dir, "plan.md"), task("T001") + "\nMore.\n");
   const b = s.run("build", "--dir", r.dir);
   assert.equal(b.ok, false);
@@ -275,11 +275,10 @@ test("plan problems are reported before any agent starts", () => {
   assert.equal(s.calls().filter((c) => c.role !== "gh").length, 0);
 });
 
-test("settings: reviewers must alternate families, and gh must be signed in", () => {
+test("settings: any reviewer families are allowed, and gh must be signed in", () => {
   const s = sandbox({ reviewerA: "sol" });
   const r = s.run("new", "--repo", s.repo, "--lead", "claude");
-  assert.equal(r.ok, false);
-  assert.match(r.lines.join("\n"), /reviewerA must be from the other family than the implementer/);
+  assert.equal(r.ok, true, "picking a model never blocks");
   const t = sandbox();
   t.env.FAKE_GH_NOAUTH = "1";
   const r2 = t.run("new", "--repo", t.repo, "--lead", "claude");
