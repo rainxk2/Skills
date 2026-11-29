@@ -143,17 +143,16 @@ if (role === "verdict auditor") {
   process.exit(0);
 }
 
-// The research Writer: copies the Arbiter's report, with a Korean version. Scenarios make it drop
+// The research Writer: copies the Arbiter's report, or writes a "Korean" one. Scenarios make it drop
 // a number on its first try (the runner retries it), or change a fact the runner cannot see.
 if (role === "report writer") {
   const source = readFileSync(grab(/The Arbiter's report: (.*)$/m), "utf8");
-  const [, en, ko] = /Write the English version to (.*?) and the Korean version to (.*?)\. Write nothing/.exec(prompt);
+  const [, lang, draft] = /Write the (English|Korean) report to (.*?)\. Write nothing/.exec(prompt);
   const n = nth("writer");
   let text = source.replace("Use Method A.", "Method A is the one to use.");
   if (scenario.writerDropsNumberOnce && n === 1) text = text.replace(/0\.91/g, "about ninety percent");
   if (scenario.writerKeepsChanging) text = text.replace("Method A is the one to use.", `Method B is the one to use (draft ${n}).`);
-  writeFileSync(en, text);
-  writeFileSync(ko, text.replace(/^# .*$/m, "# 연구 보고서"));
+  writeFileSync(draft, lang === "Korean" ? text.replace(/^# .*$/m, "# 연구 보고서") : text);
   process.exit(0);
 }
 

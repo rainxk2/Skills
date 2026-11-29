@@ -106,22 +106,27 @@ export function auditorPrompt({ claim, excerptsPath, answerPath }) {
   ]);
 }
 
-export function writerPrompt({ sourcePath, enPath, koPath, feedbackPath, problems, humanizerSkill, figuresDir }) {
+// One report, in the language the user chose. The Arbiter's report is in English; a Korean report is
+// the Writer's translation, worded with the humanizer skill when one is set.
+export function writerPrompt({ sourcePath, draftPath, language, feedbackPath, problems, humanizerSkill, figuresDir }) {
+  const korean = language === "korean";
   return list([
     "Role: report writer",
-    "A research committee finished, and its Arbiter wrote the report. You make it read well, as a person would write it, without changing a single fact.",
+    korean
+      ? "A research committee finished, and its Arbiter wrote the report in English. You write it in Korean, as a Korean writer would, without changing a single fact."
+      : "A research committee finished, and its Arbiter wrote the report. You make it read well, as a person would write it, without changing a single fact.",
     "",
     `- The Arbiter's report: ${sourcePath}`,
     `- Its figures (image links like figures/comparison.png point here): ${figuresDir}`,
-    humanizerSkill ? `- Use the ${humanizerSkill} skill for the English and Korean wording, so the report does not read as machine-written.` : "",
-    feedbackPath ? `- This is a revision. The Arbiter found facts your last drafts changed: ${feedbackPath}. Fix exactly those in ${enPath} and ${koPath}, and keep the rest.` : "",
-    problems && problems.length ? `- The runner's check of your last drafts found: ${problems.join("; ")}. Fix these.` : "",
+    korean && humanizerSkill ? `- Use the ${humanizerSkill} skill for the Korean wording, so the report reads as natural Korean and not as a translation.` : "",
+    feedbackPath ? `- This is a revision. The Arbiter found facts your last draft changed: ${feedbackPath}. Fix exactly those in ${draftPath}, and keep the rest.` : "",
+    problems && problems.length ? `- The runner's check of your last draft found: ${problems.join("; ")}. Fix these.` : "",
     "",
     "Rules:",
-    "- Keep every number, result, citation (the file references in parentheses or backticks), image link, table and code block exactly as it is. Keep every heading in the English version, in the same order.",
+    "- Keep every number, result, citation (the file references in parentheses or backticks), image link, table and code block exactly as it is. Keep every heading, in the same order.",
     "- Change wording only: shorter sentences, plain words, no filler, no repetition. Never add a claim, a number or a source, and never drop one.",
-    "- The Korean version says exactly what the English one says. Keep technical terms, metric names, method names, library names and code in English.",
+    korean ? "- Say exactly what the English report says. Keep technical terms, metric names, method names, library names and code in English." : "",
     "",
-    `Write the English version to ${enPath} and the Korean version to ${koPath}. Write nothing anywhere else. Do not reply with a summary: the files are the result.`,
+    `Write the ${korean ? "Korean" : "English"} report to ${draftPath}. Write nothing anywhere else. Do not reply with a summary: the file is the result.`,
   ]);
 }

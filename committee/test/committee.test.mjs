@@ -551,10 +551,10 @@ test("research mode: targets after round 1, attempts, recorded runs, saved pages
   const folder = path.join(out, "research-001-best-ocr-method");
   assert.equal(done.out, folder);
   assert.match(read(folder, "report.md"), /Method A is the one to use\./);
-  assert.match(read(folder, "report.ko.md"), /^# 연구 보고서/);
+  assert.ok(!existsSync(path.join(folder, "report.ko.md")), "only the chosen language (English by default) ships");
   assert.ok(!/^---\nstatus/.test(read(folder, "report.md")), "the field block does not ship");
-  if (hasPandoc) assert.ok(existsSync(path.join(folder, "report.docx")) && existsSync(path.join(folder, "report.ko.docx")), done.lines.join("\n"));
-  if (hasPandoc && hasChrome) assert.ok(existsSync(path.join(folder, "report.pdf")) && existsSync(path.join(folder, "report.ko.pdf")), done.lines.join("\n"));
+  if (hasPandoc) assert.ok(existsSync(path.join(folder, "report.docx")), done.lines.join("\n"));
+  if (hasPandoc && hasChrome) assert.ok(existsSync(path.join(folder, "report.pdf")), done.lines.join("\n"));
   assert.ok(existsSync(path.join(folder, "figures", "comparison.png")));
   const best = path.join(folder, "work", "accuracy-91__r2-method-a");
   assert.match(read(best, "report.md"), /## Results/);
@@ -622,7 +622,6 @@ test("research mode has no round limit, stops after 3 rounds in a row without im
   const report = read(folder, "report.md");
   assert.match(report, /Arbiter's own version, unpolished/);
   assert.match(report, /Use Method A\./);
-  assert.match(read(folder, "report.ko.md"), /참고/);
   assert.ok(existsSync(path.join(folder, "writing")) === false && existsSync(path.join(dir, "writing", "feedback-1.md")));
   assert.ok(existsSync(path.join(folder, "work", "failed__r3-method-a")), "a failed attempt keeps its folder");
   assert.ok(existsSync(path.join(folder, "work", "unsorted", "c1-broken")), "an attempt without attempt.json is kept as unsorted");

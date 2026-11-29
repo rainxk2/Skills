@@ -152,7 +152,7 @@ function cmdNew() {
   const arbiter = opt("arbiter");
   if ((!opt("repo") && mode !== "research") || !existsSync(repo) || !statSync(repo).isDirectory()) return answer(false, [`No folder at ${opt("repo") || "(none given)"}.`], "pass --repo with the folder the problem is about.");
   if (!FAMILIES.includes(arbiter)) return answer(false, ["--arbiter must be claude or codex: the family of the model you are."], "run new again with --arbiter claude or --arbiter codex.");
-  if (mode === "research" && !cfg.writer) return answer(false, ["Research mode needs a Writer seat (it polishes the final report and writes the Korean version), and none is set."], "ask the user to choose a Writer model in the Arbiter panel (Committee tab, Writer card), then run new again. Do not open the config yourself.");
+  if (mode === "research" && !cfg.writer) return answer(false, ["Research mode needs a Writer seat (it polishes the final report, or writes it in Korean), and none is set."], "ask the user to choose a Writer model in the Arbiter panel (Committee tab, Writer card), then run new again. Do not open the config yourself.");
   const { n, dir } = createJudgementDir(path.join(judgementsRoot(cfg), path.basename(repo)));
   mkdirSync(roundDir(dir, 1));
   if (opt("loop") && mode === "research") return answer(false, ["Research mode does not run in the Arbiter Loop."], "start a regular judgement for the Loop.");
@@ -162,6 +162,7 @@ function cmdNew() {
     run.out = path.resolve(opt("out") || process.cwd());
     run.maxRounds = null;
     run.improved = {};
+    run.reportLanguage = cfg.reportLanguage;
     for (const seat of SEATS) mkdirSync(path.join(workDir(dir, seat), "sources"), { recursive: true });
     saveRun(dir, run);
     startWatching(dir, run);
@@ -170,7 +171,7 @@ function cmdNew() {
       [
         `Research judgement ${n} created: ${dir}`,
         `No round limit. After round 1 you suggest target metrics to the user and they choose; it ends when every target is reached, or after ${PLATEAU} measuring rounds in a row without improvement.`,
-        `The report will be copied to ${run.out} when it finishes.`,
+        `The report will be written in ${run.reportLanguage === "korean" ? "Korean" : "English"} (the user's choice) and copied to ${run.out} when it finishes.`,
       ],
       `write ${path.join(roundDir(dir, 1), "document.md")}: the question, the user's answers, and what round 1 must do (research the topic from credible sources, list the methodologies worth testing (or say none exists and how one could be developed), propose target metrics and a format for comparing them). An "## Evidence" list is optional. Then run: ${cmdLine("round", dir, " --round 1")}`,
       { dir, judgement: n, maxRounds: null, mode, out: run.out },
@@ -611,22 +612,26 @@ function figureProblems(dir, parsed) {
   return missing.length ? [`these figures do not exist: ${missing.join(", ")}`] : [];
 }
 
-const draftPaths = (dir) => ({ source: path.join(writingDir(dir), "source.md"), en: path.join(writingDir(dir), "report.en.md"), ko: path.join(writingDir(dir), "report.ko.md"), feedback: path.join(writingDir(dir), "feedback.md") });
+// The judgement keeps the language it started with, so a change in the panel mid-run changes nothing.
+const reportLanguage = (run) => run.reportLanguage || "english";
+const draftPaths = (dir, run) => {
+  const lang = reportLanguage(run) === "korean" ? "ko" : "en";
+  return { source: path.join(writingDir(dir), "source.md"), draft: path.join(writingDir(dir), `report.${lang}.md`), draftName: `report.${lang}.md`, feedback: path.join(writingDir(dir), "feedback.md") };
+};
 
-function draftProblems(dir) {
-  const p = draftPaths(dir);
-  const source = readFileSync(p.source, "utf8");
-  return [...factCheck(source, readIfExists(p.en), "report.en.md"), ...factCheck(source, readIfExists(p.ko), "report.ko.md")];
+function draftProblems(dir, run) {
+  const p = draftPaths(dir, run);
+  return factCheck(readFileSync(p.source, "utf8"), readIfExists(p.draft), p.draftName);
 }
 
 // One Writer draft, with one automatic retry when the runner's own check (numbers, citations,
 // figures) fails. `feedback` is the Arbiter's file of changed facts, on a revision.
 async function runWriter(dir, run, cfg, feedback) {
-  const p = draftPaths(dir);
+  const p = draftPaths(dir, run);
   let problems = [];
   for (let attempt = 0; attempt < 2 && !stopped(dir, run); attempt += 1) {
     // A first draft starts clean; a revision edits the drafts the Arbiter just read.
-    if (attempt === 0 && !feedback) for (const f of [p.en, p.ko]) rmSync(f, { force: true });
+    if (attempt === 0 && !feedback) rmSync(p.draft, { force: true });
     await runAgent(cfg.writer, {
       launcher: cfg.launcher,
       name: `j${pad(run.judgement)}-writer-${run.writing.tries}-${attempt}`,
@@ -635,10 +640,10 @@ async function runWriter(dir, run, cfg, feedback) {
       cwd: writingDir(dir),
       addDirs: [dir],
       profile: "writer",
-      prompt: writerPrompt({ sourcePath: p.source, enPath: p.en, koPath: p.ko, feedbackPath: feedback, problems, humanizerSkill: cfg.humanizerSkill, figuresDir: path.join(dir, "figures") }),
+      prompt: writerPrompt({ sourcePath: p.source, draftPath: p.draft, language: reportLanguage(run), feedbackPath: feedback, problems, humanizerSkill: cfg.humanizerSkill, figuresDir: path.join(dir, "figures") }),
       timeoutMs: null,
     });
-    problems = draftProblems(dir);
+    problems = draftProblems(dir, run);
     if (!problems.length) break;
   }
   run.writing.tries += 1;
@@ -646,21 +651,22 @@ async function runWriter(dir, run, cfg, feedback) {
   return problems;
 }
 
-const writerLines = (problems) => (problems.length ? ["The runner's check of the Writer's drafts found:", ...problems.map((x) => `- ${x}`)] : ["The Writer's drafts keep every number, citation and figure (the runner checked)."]);
+const writerLines = (problems) => (problems.length ? ["The runner's check of the Writer's draft found:", ...problems.map((x) => `- ${x}`)] : ["The Writer's draft keeps every number, citation and figure (the runner checked)."]);
 
 function writerAnswer(dir, run, lines) {
-  const p = draftPaths(dir);
+  const p = draftPaths(dir, run);
   const left = WRITER_TRIES - run.writing.tries;
+  const korean = reportLanguage(run) === "korean";
   return answer(
     true,
-    [...lines, `Writer drafts: ${p.en} and ${p.ko}. ${left > 0 ? `${left} more ${left === 1 ? "revision" : "revisions"} allowed.` : "No revisions are left: another --revise ships your own version."}`],
-    `compare both drafts with your report (${p.source}): no fact, number, result or recommendation may change meaning, and the Korean must say the same as the English. If something changed, write ${p.feedback} listing each change and run: ${cmdLine("finish", dir, " --revise")}. If nothing changed, run: ${cmdLine("finish", dir, " --approve")}`,
-    { drafts: { en: p.en, ko: p.ko }, triesLeft: left },
+    [...lines, `Writer draft (${korean ? "Korean" : "English"}): ${p.draft}. ${left > 0 ? `${left} more ${left === 1 ? "revision" : "revisions"} allowed.` : "No revisions are left: another --revise ships your own version."}`],
+    `compare the draft with your report (${p.source}): no fact, number, result or recommendation may change meaning${korean ? ", and the Korean must say exactly what your English says" : ""}. If something changed, write ${p.feedback} listing each change and run: ${cmdLine("finish", dir, " --revise")}. If nothing changed, run: ${cmdLine("finish", dir, " --approve")}`,
+    { draft: p.draft, language: reportLanguage(run), triesLeft: left },
   );
 }
 
 async function finishWriting(dir, run, cfg) {
-  const p = draftPaths(dir);
+  const p = draftPaths(dir, run);
   const revise = argv.includes("--revise");
   const approve = argv.includes("--approve");
   if (!revise && !approve) return writerAnswer(dir, run, ["The Writer has already drafted this report."]);
@@ -671,9 +677,9 @@ async function finishWriting(dir, run, cfg) {
     const { fields } = parseVerdict(readFileSync(path.join(dir, "verdict.md"), "utf8"));
     const lines = [`Verdict: ${fields.status}.`];
     if (approve) {
-      const problems = draftProblems(dir);
-      if (problems.length) return answer(false, ["The drafts cannot ship yet:", ...problems.map((x) => `- ${x}`)], `write ${p.feedback} with these problems and run: ${cmdLine("finish", dir, " --revise")}`);
-      return deliver(dir, run, { report: readFileSync(p.en, "utf8"), "report.ko": readFileSync(p.ko, "utf8") }, lines);
+      const problems = draftProblems(dir, run);
+      if (problems.length) return answer(false, ["The draft cannot ship yet:", ...problems.map((x) => `- ${x}`)], `write ${p.feedback} with these problems and run: ${cmdLine("finish", dir, " --revise")}`);
+      return deliver(dir, run, { report: readFileSync(p.draft, "utf8") }, lines);
     }
     const feedback = readIfExists(p.feedback);
     if (!feedback || !feedback.trim()) return answer(false, [`There is no ${p.feedback}.`], `write in it each fact the drafts changed, then run: ${cmdLine("finish", dir, " --revise")}`);
@@ -682,16 +688,17 @@ async function finishWriting(dir, run, cfg) {
     writeFileSync(kept, feedback);
     rmSync(p.feedback, { force: true });
     if (run.writing.tries >= WRITER_TRIES) {
-      // Stuck: the Arbiter's own version ships. The last Korean draft ships only if the runner's
-      // check passes, marked as not approved.
+      // Stuck. English: the Arbiter's own version ships. Korean: the last Korean draft ships, marked
+      // as not approved, if the runner's check passes; otherwise the Arbiter's English version.
       const source = readFileSync(p.source, "utf8");
-      const ko = readIfExists(p.ko);
-      const koOk = ko && !factCheck(source, ko, "report.ko.md").length;
       const note = `> Note: after ${WRITER_TRIES} drafts the Writer's polished version still changed facts, so this is the Arbiter's own version, unpolished.`;
-      const reports = { report: withNote(source, note) };
-      if (koOk) reports["report.ko"] = withNote(ko, "> 참고: 이 한국어 버전은 Writer의 마지막 초안이며, Arbiter가 사실 변경 여부를 승인하지 않았습니다. 영어 버전(report.md)이 기준입니다.");
-      lines.push(`The Writer was stuck after ${WRITER_TRIES} drafts, so your own version ships, unpolished.${koOk ? " The last Korean draft ships too, marked as not approved." : " The Korean draft failed the runner's check, so no Korean report was made."}`);
-      return deliver(dir, run, reports, lines);
+      const ko = reportLanguage(run) === "korean" ? readIfExists(p.draft) : null;
+      if (ko && !factCheck(source, ko, p.draftName).length) {
+        lines.push(`The Writer was stuck after ${WRITER_TRIES} drafts, so its last Korean draft ships, marked as not approved.`);
+        return deliver(dir, run, { report: withNote(ko, "> 참고: 이 보고서는 Writer의 마지막 초안이며, Arbiter가 사실 변경 여부를 승인하지 않았습니다.") }, lines);
+      }
+      lines.push(`The Writer was stuck after ${WRITER_TRIES} drafts, so your own English version ships, unpolished.${reportLanguage(run) === "korean" ? " The Korean draft failed the runner's check, so no Korean report was made." : ""}`);
+      return deliver(dir, run, { report: withNote(source, note) }, lines);
     }
     const problems = await runWriter(dir, run, cfg, kept);
     return writerAnswer(dir, run, [...lines, ...writerLines(problems)]);
