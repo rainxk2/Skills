@@ -275,7 +275,7 @@ async function cmdNext() {
   saveLoop(dir, state);
   if (!plan.build.length) return end(dir, state, `judgement ${i + 1} left nothing to build`);
 
-  const made = runner(ORCHESTRATE, ["new", "--repo", state.repo, "--lead", s.loop.orchestrator.family, "--title", `${state.title} j${i + 1}`, ...(state.base ? ["--base", state.base] : [])]);
+  const made = runner(ORCHESTRATE, ["new", "--repo", state.repo, "--family", s.loop.orchestrator.family, "--title", `${state.title} j${i + 1}`, ...(state.base ? ["--base", state.base] : [])]);
   if (!made.ok) return answer(false, ["Orchestration could not start:", ...made.lines], `${made.next || "ask the user to fix it."} Then run: ${cmdLine("next", dir)}`);
   writeFileSync(path.join(made.dir, "request.md"), requestText(step, plan, verdictPath));
   mkdirSync(passDir(dir, i), { recursive: true });
@@ -316,6 +316,7 @@ function runOnceLead(dir, state, i, s, n) {
     prompt: orchestratorPrompt({ repo: state.repo, runDir: step.run, question: questionPath(dir, i) }),
     timeoutMs: null,
     registry: registryDir(dir),
+    exposeName: true,
     isStopped: () => Boolean(loadLoopState(dir)?.stopped),
   });
 }

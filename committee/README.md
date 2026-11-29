@@ -51,6 +51,7 @@ does not know which model sits in which seat. Set `COMMITTEE_CONFIG` to use anot
 | `judgementsDir` | `~/Documents/Committee` | Where judgements are written. `COMMITTEE_JUDGEMENTS` also sets it.                                  |
 | `browserProfiles` | `{"c1": "Committee Seat 1", "c2": "Committee Seat 2"}` | Research mode: the ego lite Profile each seat browses in, one per seat. Keep them signed out of every site. |
 | `models`        |                    | Every model you can use, by a short name. The roles below pick from it. `cost` (optional) is a relative price: the settings screen lists models from most to least expensive. |
+| `watcher`       |                    | Optional. The cheap model the Watcher uses every 5 minutes to judge whether a running agent is hung; it messages the Arbiter. Without one, only the Arbiter itself is watched. |
 | (any role)      |                    | A model's short name (`"sol"`), or `{ "use": "sol", "effort": "medium", "fast": false }` to give this role its own reasoning and Fast. Two roles on one model never share these. |
 | `seats.c1`, `seats.c2` |             | The two members. Any models; two families tend to give more independent views.                           |
 | `checker`       |                    | Checks each seat's handoff notes, and reads the evidence-run output. Any model.                         |
@@ -302,6 +303,7 @@ node committee.mjs status --dir <judgement folder>
 node committee.mjs stop   --dir <judgement folder>
 node committee.mjs agents --dir <judgement folder>                    # the agents running now
 node committee.mjs restart --dir <judgement folder> --agent <name>    # restart one judged hung
+node committee.mjs heartbeat --dir <judgement folder>                 # the Arbiter's heartbeat, every 15 minutes
 node committee.mjs exp    --dir <judgement folder> --seat c1|c2 --name <slug> [--timeout 30m] [--cwd <folder>] -- <command>
 ```
 

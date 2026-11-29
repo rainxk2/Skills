@@ -382,18 +382,20 @@ again, every time. Whether an agent is hung is yours to judge.
 
 - Run `round` and `finish` in the background (in Claude Code, with `run_in_background`; elsewhere,
   as a separate process whose answer you read when it ends), so you can keep watching.
-- The Watcher (a cheap agent the runner starts) reads every running agent's log every 5 minutes
-  and writes what it thinks of each (working or stuck, and why) to `watch.md` in the judgement
-  folder.
-- Every 15 minutes while a command runs, run `node <skill>/committee.mjs agents --dir <folder>`. It
-  shows `watch.md` and lists each running agent with its log, how long ago the log last changed and
-  its last lines.
-- If the Watcher's last check is more than 15 minutes old, it has hung or crashed: run
-  `node <skill>/committee.mjs restart --dir <folder> --agent watcher`.
-- You decide whether an agent is hung, using the Watcher's report and the log: its log has stopped
-  changing for a long time and its last lines show no work still going on (a long command, a
-  download, an experiment). Then run `node <skill>/committee.mjs restart --dir <folder> --agent <name>`.
-  The runner starts it again.
+- The Watcher runs in the background from `new` until the judgement ends. Every 5 minutes it looks
+  at every running agent, and at you. It stays quiet while everything is fine. When an agent looks
+  hung it sends you a message naming it. If you stop responding, it starts a new Arbiter in your
+  place, on the same model, which carries on from the judgement folder. Waiting for the user's
+  answer is never treated as hung.
+- Every 15 minutes while a command runs, send your heartbeat:
+  `node <skill>/committee.mjs heartbeat --dir <folder>`. It also starts the Watcher again if it has
+  stopped. Every other command you run counts as a heartbeat too.
+- When the Watcher reports an agent, or whenever you want to look, run
+  `node <skill>/committee.mjs agents --dir <folder>`. It lists each running agent with its log, how
+  long ago the log last changed and its last lines.
+- You decide whether an agent is hung: its log has stopped changing for a long time and its last
+  lines show no work still going on (a long command, a download, an experiment). Then run
+  `node <skill>/committee.mjs restart --dir <folder> --agent <name>`. The runner starts it again.
 - Never stop a judgement, or write `failed-procedural`, because an agent crashed or hung.
 
 ## When something fails

@@ -37,6 +37,7 @@ function sandbox(configChanges = {}) {
     USERPROFILE: home,
     COMMITTEE_HOME: path.join(home, ".committee"),
     COMMITTEE_RESTART_PAUSE_MS: "0",
+    COMMITTEE_WATCHER_OFF: "1",
     COMMITTEE_JUDGEMENTS: path.join(root, "judgements"),
     COMMITTEE_CLAUDE_BIN: path.join(bin, "claude"),
     COMMITTEE_CODEX_BIN: path.join(bin, "codex"),

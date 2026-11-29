@@ -56,6 +56,7 @@ function sandbox(loopChanges = {}, orchChanges = {}) {
     FAKE_REPO: repo,
     OPENAI_API_KEY: "sk-test",
     COMMITTEE_RESTART_PAUSE_MS: "0",
+    COMMITTEE_WATCHER_OFF: "1",
   };
   delete env.CLAUDE_CONFIG_DIR;
   delete env.CODEX_HOME;

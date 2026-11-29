@@ -11,6 +11,7 @@
 //   node committee.mjs stop   --dir <judgement folder>
 //   node committee.mjs agents --dir <judgement folder>            (the agents running now, to spot a hung one)
 //   node committee.mjs restart --dir <judgement folder> --agent <name>   (restart a hung agent)
+//   node committee.mjs heartbeat --dir <judgement folder>         (the Arbiter's heartbeat, every 15 minutes)
 //   node committee.mjs exp    --dir <judgement folder> --seat c1|c2 --name <slug> -- <command>
 //
 // Add --json to any command (before a --) for a machine-readable answer.
@@ -22,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { checkCitations, checkQuotes, checkVerdict, claims, planStatus, withoutSections, evidenceList, norm, parseHandoff, parseMetrics, parseVerdict, positionQuotes, quoteIsReal, readIfExists, readLedger, renderHandoff, renderVerdict, resolveFile, sha256 } from "./lib/checks.mjs";
 import { FAMILIES, judgementsRoot, loadConfig, parseDuration, seatFingerprint } from "./lib/config.mjs";
 import { audit, auditCounts, auditSection, evidenceRun } from "./lib/finish.mjs";
+import { heartbeat, watchOff } from "./lib/watcher.mjs";
 import { agentLines, killAll, killTree, listAgents, restartAgent, runAgent, trackStarts, useRegistry } from "./lib/launch.mjs";
 import { checkerPrompt, memberPrompt, writerPrompt } from "./lib/prompts.mjs";
 import { buildOutput, environmentPath, environmentSection, factCheck, findBrowser, findPandoc, listAttempts, shippable, withSection, writingDir } from "./lib/research.mjs";
@@ -125,6 +127,21 @@ function cmdMode() {
   return answer(true, ["Research mode is off: this is a decision."], "run this judgement as a decision: committee skill sections 1 to 7.");
 }
 
+// What a replacement Arbiter is told when the Watcher starts one because this one died or hung.
+function startWatching(dir, run) {
+  const loop = run.loop ? ` It is part of the Arbiter Loop in ${run.loop}: when finish has run, run: node "${path.join(path.dirname(SELF), "..", "arbiter-loop", "loop.mjs")}" next --dir "${run.loop}"` : "";
+  writeFileSync(
+    path.join(dir, "respawn.md"),
+    [
+      `You are the Arbiter of Committee judgement ${run.judgement} in ${dir}. The previous Arbiter stopped responding, so you take over.`,
+      `Read the committee skill (${path.join(path.dirname(SELF), "SKILL.md")}) and follow it as the Arbiter.${loop}`,
+      `Start with: ${cmdLine("status", dir)}. Read the documents, evidence and verdict already in the folder, and continue from where the judgement stands. Do not start over and do not start a second round while one is running.`,
+      "",
+    ].join("\n"),
+  );
+  heartbeat(dir, "committee");
+}
+
 function cmdNew() {
   const cfg = config();
   if (!cfg) return;
@@ -147,6 +164,7 @@ function cmdNew() {
     run.improved = {};
     for (const seat of SEATS) mkdirSync(path.join(workDir(dir, seat), "sources"), { recursive: true });
     saveRun(dir, run);
+    startWatching(dir, run);
     return answer(
       true,
       [
@@ -159,6 +177,7 @@ function cmdNew() {
     );
   }
   saveRun(dir, run);
+  startWatching(dir, run);
   const growth = cfg.assumeGrowth
     ? "on: in a dispute about how to build something, the option that stays open to change wins unless it is clearly overbuilt; then the simpler one"
     : "off: in a dispute about how to build something, the simpler option wins";
@@ -826,9 +845,7 @@ function cmdAgents() {
   const { dir } = judgement();
   if (!dir) return;
   const agents = listAgents(registryDir(dir));
-  const watch = readIfExists(path.join(dir, "watch.md"));
-  const lines = [...(watch ? ["watch.md (the Watcher's last report):", ...watch.trim().split(/\r?\n/).slice(0, 60).map((l) => `  ${l}`), ""] : []), ...agentLines(agents)];
-  return answer(true, lines, agents.length ? `if one of them is hung (its log has stopped changing and it is not waiting on a command that is still working), run: ${cmdLine("restart", dir, " --agent <name>")}. Otherwise keep waiting for the running command.` : "wait for the running command, or continue as its answer says.", { agents });
+  return answer(true, agentLines(agents), agents.length ? `if one of them is hung (its log has stopped changing and it is not waiting on a command that is still working), run: ${cmdLine("restart", dir, " --agent <name>")}. Otherwise keep waiting for the running command.` : "wait for the running command, or continue as its answer says.", { agents });
 }
 
 // Kills one hung agent; the running command starts it again.
@@ -840,10 +857,23 @@ function cmdRestart() {
   return answer(true, [`${name} was stopped; the runner starts it again.`], "keep waiting for the running command.");
 }
 
-const commands = { mode: cmdMode, new: cmdNew, round: cmdRound, finish: cmdFinish, status: cmdStatus, stop: cmdStop, exp: cmdExp, agents: cmdAgents, restart: cmdRestart };
+// The Arbiter's heartbeat (every command the Arbiter runs sends one too). It also starts the Watcher
+// again if it is not running.
+function cmdHeartbeat() {
+  const { dir } = judgement();
+  if (!dir) return;
+  return answer(true, ["Heartbeat sent; the Watcher is running."], "carry on; send the next heartbeat in 15 minutes while a command runs.");
+}
+
+const commands = { heartbeat: cmdHeartbeat, mode: cmdMode, new: cmdNew, round: cmdRound, finish: cmdFinish, status: cmdStatus, stop: cmdStop, exp: cmdExp, agents: cmdAgents, restart: cmdRestart };
 if (!commands[command]) {
-  process.stdout.write(readFileSync(SELF, "utf8").split("\n").slice(1, 15).map((l) => l.replace(/^\/\/ ?/, "")).join("\n") + "\n");
+  process.stdout.write(readFileSync(SELF, "utf8").split("\n").slice(1, 16).map((l) => l.replace(/^\/\/ ?/, "")).join("\n") + "\n");
   process.exitCode = 2;
 } else {
+  // Every command the Arbiter runs on a judgement is a heartbeat. `exp` is run by members, so it is not.
+  const hbDir = opt("dir") && path.resolve(opt("dir"));
+  if (hbDir && ["round", "finish", "status", "agents", "restart", "heartbeat"].includes(command) && existsSync(path.join(hbDir, "run.json"))) heartbeat(hbDir, "committee");
   await commands[command]();
+  // A judgement that is finished or stopped needs no Watcher.
+  if (hbDir && (command === "stop" || parseVerdict(readIfExists(path.join(hbDir, "verdict.md")) || "").fields.done === "true")) watchOff(hbDir);
 }
