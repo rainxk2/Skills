@@ -25,6 +25,7 @@
   "tester": "astra",
   "writer": null,
   "orchestration": {
+    "orchestrator": "opus",
     "implementer": "astra",
     "reviewerA": "opus",
     "reviewerB": "sol",

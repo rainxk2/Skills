@@ -13,7 +13,7 @@ const loopRunner = path.join(here, "..", "loop.mjs");
 const committee = path.join(here, "..", "..", "committee", "committee.mjs");
 const example = JSON.parse(readFileSync(path.join(here, "..", "..", "committee", "config.example.json"), "utf8"));
 
-function sandbox(loopChanges = {}) {
+function sandbox(loopChanges = {}, orchChanges = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "loop-test-"));
   const home = path.join(root, "home");
   const origin = path.join(root, "origin.git");
@@ -59,7 +59,7 @@ function sandbox(loopChanges = {}) {
   delete env.CLAUDE_CONFIG_DIR;
   delete env.CODEX_HOME;
   mkdirSync(env.COMMITTEE_HOME, { recursive: true });
-  writeFileSync(path.join(env.COMMITTEE_HOME, "config.json"), JSON.stringify({ ...example, loop: { ...example.loop, ...loopChanges } }, null, 2));
+  writeFileSync(path.join(env.COMMITTEE_HOME, "config.json"), JSON.stringify({ ...example, orchestration: { ...example.orchestration, ...orchChanges }, loop: { ...example.loop, ...loopChanges } }, null, 2));
   const call = (script) => (...a) => {
     const r = spawnSync(process.execPath, [script, ...a, "--json"], { env, encoding: "utf8" });
     try {
@@ -94,18 +94,9 @@ function judge(s, dir, verdict) {
   assert.equal(fin.ok, true, fin.lines.join("\n"));
 }
 
-// The Arbiter leading the run, as `next` tells it to: optionally a question, then outcome.md.
-function lead(s, n, { ask = false } = {}) {
-  assert.equal(n.ok, true, n.lines.join("\n"));
-  assert.match(n.next, /lead this Orchestration run yourself/);
-  const question = /write it to (.*question\.md):/.exec(n.next)[1];
-  if (ask) write(question, "Should the cap be per queue or global?\n\nThe worker reads one queue (src/worker.js).\n");
-  write(path.join(n.run, "outcome.md"), "# Orchestration run\n\nstatus: shipped\n\n- T001 Build it: merged (https://github.com/test/repo/pull/1)\n");
-  return read(n.run, "request.md");
-}
-
 test("a Loop: agreed items are built, held and waiting ones go to the user, a question opens one more judgement", () => {
   const s = sandbox();
+  s.scenario({ askAfter: [1] });
   const made = s.loop("new", "--repo", s.repo, "--arbiter", "claude", "--title", "queue");
   assert.equal(made.ok, true, made.lines.join("\n"));
   assert.match(made.next, /round-1/);
@@ -118,17 +109,15 @@ test("a Loop: agreed items are built, held and waiting ones go to the user, a qu
   const members = s.calls().filter((c) => c.role === "committee member");
   assert.ok(members.length >= 2);
 
-  const h1 = s.loop("next", "--dir", loopDir);
-  assert.equal(s.calls().filter((c) => c.role === "orchestration lead").length, 0, "no agent is started to lead");
-  const early = s.loop("next", "--dir", loopDir);
-  assert.equal(early.ok, false, "the run has not finished yet");
-  assert.match(early.next, /lead this Orchestration run yourself/);
-  const request = lead(s, h1, { ask: true });
-  assert.match(request, /^1\. Keep the queue in memory$/m);
-  assert.doesNotMatch(request, /size cap/, "an item the audit held is not built");
-  assert.match(request, /Do not build plan item 2, 3/);
   const n1 = s.loop("next", "--dir", loopDir);
   assert.equal(n1.ok, true, n1.lines.join("\n"));
+  const leads = s.calls().filter((c) => c.role === "orchestration lead");
+  assert.equal(leads.length, 1);
+  assert.equal(leads[0].family, "claude", "the lead is the orchestration.orchestrator model");
+  assert.ok(leads[0].args.includes("Bash"), "the lead may run the orchestration runner");
+  assert.match(leads[0].request, /^1\. Keep the queue in memory$/m);
+  assert.doesNotMatch(leads[0].request, /size cap/, "an item the audit held is not built");
+  assert.match(leads[0].request, /Do not build plan item 2, 3/);
   const waiting = read(loopDir, "waiting.md");
   assert.match(waiting, /Item 3: Choose the retry limit/);
   assert.match(waiting, /Item 2: Add a size cap Held by the audit: claim 2 not supported/);
@@ -136,7 +125,6 @@ test("a Loop: agreed items are built, held and waiting ones go to the user, a qu
   assert.match(n1.lines.join("\n"), /Judgement 2 of 3/);
 
   judge(s, n1.judgement, converged);
-  lead(s, s.loop("next", "--dir", loopDir));
   const n2 = s.loop("next", "--dir", loopDir);
   assert.equal(n2.ok, true, n2.lines.join("\n"));
   assert.match(n2.ended, /finished \(shipped\) with no question/);
@@ -150,15 +138,15 @@ test("a Loop: agreed items are built, held and waiting ones go to the user, a qu
 
 test("the judgement cap: a question past it goes to the user", () => {
   const s = sandbox({ maxJudgements: 1 });
+  s.scenario({ askAfter: [1] });
   const made = s.loop("new", "--repo", s.repo, "--arbiter", "claude", "--title", "queue");
   judge(s, made.judgement, converged);
-  lead(s, s.loop("next", "--dir", made.dir), { ask: true });
   const n = s.loop("next", "--dir", made.dir);
   assert.match(n.ended, /had used its 1 judgements/);
   assert.match(read(made.dir, "waiting.md"), /Should the cap be per queue or global\?/);
 });
 
-test("nothing to build or a failed judgement ends the Loop, and stop ends it mid-run", () => {
+test("nothing to build, a failed judgement and a lead that stops early all end the Loop", () => {
   const s = sandbox();
   const a = s.loop("new", "--repo", s.repo, "--arbiter", "codex", "--title", "a");
   judge(s, a.judgement, "---\nstatus: converged\nrounds: 1 of 5\ndecided-by: agreement. Nothing to change.\n---\n\n## Plan\n\nNothing to build.\n\n## Claims\n\n1. Only the worker reads the queue (src/worker.js:1-2).\n");
@@ -170,17 +158,17 @@ test("nothing to build or a failed judgement ends the Loop, and stop ends it mid
   assert.equal(s.committee("finish", "--dir", b.judgement).ok, true);
   assert.match(s.loop("next", "--dir", b.dir).ended, /ended failed-procedural: the members never finished/);
 
+  s.scenario({ leadCrashes: [1] });
   const c = s.loop("new", "--repo", s.repo, "--arbiter", "claude", "--title", "c");
   judge(s, c.judgement, converged);
-  assert.equal(s.loop("next", "--dir", c.dir).ok, true);
-  assert.equal(s.loop("stop", "--dir", c.dir).ok, true);
-  assert.match(s.loop("next", "--dir", c.dir).ended, /it was stopped/);
+  assert.match(s.loop("next", "--dir", c.dir).ended, /stopped before the run finished/);
 });
 
-test("research mode cannot join a Loop, and an old loop.lead key is ignored", () => {
-  const s = sandbox({ lead: "nobody" });
-  const r = s.loop("new", "--repo", s.repo, "--arbiter", "codex", "--title", "x");
-  assert.equal(r.ok, true, r.lines.join("\n"));
+test("research mode cannot join a Loop, and the Loop needs an Orchestrator", () => {
+  const s = sandbox({}, { orchestrator: "nobody" });
+  const r = s.loop("new", "--repo", s.repo, "--arbiter", "claude", "--title", "x");
+  assert.equal(r.ok, false);
+  assert.match(r.lines.join("\n"), /orchestration\.orchestrator (must name a model|names "nobody", which is not in models)/);
   const research = s.committee("new", "--mode", "research", "--arbiter", "claude", "--loop", s.root);
   assert.equal(research.ok, false);
 });

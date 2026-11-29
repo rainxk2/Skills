@@ -14,17 +14,17 @@ the committee: `node committee/install.mjs`.
    numbered items, each `agreed:` or `waiting:` on the user, each resting on numbered claims.
 3. **Hand on.** `loop.mjs next` builds only the agreed items whose claims all passed the audit
    (after the Arbiter's one fix). Waiting items and items the audit held go to `waiting.md`.
-   The Arbiter leads an Orchestration run that builds the rest as reviewed PRs. If the Committee's
-   evidence test built code on a kept branch, it may reuse it or start fresh.
+   A fresh Orchestrator (the `orchestration.orchestrator` model, set on the Orchestration tab) builds the rest as reviewed PRs. If the
+   Committee's evidence test built code on a kept branch, the lead may reuse it or start fresh.
 4. **Repeat only on a question.** If a task escalates on a question the Committee can judge, the
-   Arbiter writes it to `pass-N/question.md` and the Loop opens the next judgement on it. Without a
+   lead writes it to `pass-N/question.md` and the Loop opens the next judgement on it. Without a
    question the Loop ends. It never holds more than `loop.maxJudgements` judgements; a question past
    that goes to `waiting.md`.
 
 ## Config
 
-The `loop` section of `~/.committee/config.json`. The Loop starts in the chat like the Committee
-and uses that chat's model to lead the Orchestration runs, so it has no model setting.
+The `loop` section of `~/.committee/config.json`. The Orchestrator is `orchestration.orchestrator`,
+picked on the Arbiter panel's Orchestration tab.
 
 | Key             | Default            | What it does                                                         |
 | --------------- | ------------------ | -------------------------------------------------------------------- |
@@ -39,7 +39,7 @@ There are no time limits. Orchestration's own agents keep the limits in the Orch
 Loop/<repo>/loop-NNN/
   loop.json        each judgement, what it built, the Orchestration run and its outcome
   waiting.md       what the Loop did not build and why: it needs the user
-  pass-N/question.md   the Orchestration run's question for the next judgement, when there is one
+  pass-N/question.md   the lead's question for the next judgement, when there is one
 ```
 
 Judgements and Orchestration runs stay in their own folders (`Committee/`, `Orchestration/`).

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // The Arbiter Loop runner. The Arbiter (the chat where /arbiter-loop was typed) calls it between
-// Committee judgements. It hands the agreed plan items to an Orchestration run that the Arbiter
-// leads itself, and opens another judgement only when the Arbiter, as that run's lead, writes down a
-// question for the Committee.
+// Committee judgements. It hands the agreed plan items to a fresh Orchestrator (the
+// orchestration.orchestrator model), waits for the run, and opens another judgement only when the
+// Orchestrator writes down a question for the Committee.
 //
 //   node loop.mjs new    --repo <path> --arbiter claude|codex --title <text> [--base <branch>]
 //   node loop.mjs next   --dir <loop folder>
@@ -16,9 +16,9 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseVerdict, planStatus, readIfExists } from "../committee/lib/checks.mjs";
-import { FAMILIES, expandHome, loadConfig } from "../committee/lib/config.mjs";
-import { killAll } from "../committee/lib/launch.mjs";
-import { pad } from "../committee/lib/state.mjs";
+import { FAMILIES, expandHome, loadConfig, resolveRole } from "../committee/lib/config.mjs";
+import { killAll, killTree, runAgent, trackStarts } from "../committee/lib/launch.mjs";
+import { alive, pad } from "../committee/lib/state.mjs";
 import { loadOrchestration } from "../orchestration/lib/config.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -44,9 +44,9 @@ function answer(ok, lines, next, data = {}) {
 
 // ---- settings ---------------------------------------------------------------------------------
 
-// The "loop" part of ~/.committee/config.json: how many judgements one Loop may hold. There are no
-// time limits: the Loop runs unattended. The Arbiter (this chat, on its own model) leads every
-// Orchestration run, so the Loop has no model of its own; an old "lead" key is ignored.
+// The "loop" part of ~/.committee/config.json: how many judgements one Loop may hold. The model that
+// leads each Orchestration run is the Orchestrator, orchestration.orchestrator. There are no time
+// limits: the Loop runs unattended.
 export const LOOP_DEFAULTS = { maxJudgements: 3, loopsDir: null };
 
 export function loadLoop(env = process.env) {
@@ -57,7 +57,14 @@ export function loadLoop(env = process.env) {
   const raw = loaded.config.loop && typeof loaded.config.loop === "object" ? loaded.config.loop : {};
   const loop = { ...LOOP_DEFAULTS, ...raw };
   const errors = [];
-  delete loop.lead;
+  const models = loaded.config.models || {};
+  // COMPAT(loop-lead): an older config names the Orchestrator as loop.lead; remove after 2027-03-01.
+  const ref = loaded.config.orchestration?.orchestrator ?? raw.lead;
+  if (ref === null || ref === undefined || ref === "") {
+    errors.push(`orchestration.orchestrator must name a model from models (${Object.keys(models).join(", ") || "none listed"}): the Orchestrator that leads each Orchestration run`);
+    loop.lead = null;
+  } else loop.lead = resolveRole(ref, models, "orchestration.orchestrator", errors);
+  if (loop.lead && !FAMILIES.includes(loop.lead.family)) errors.push('orchestration.orchestrator must be a "claude" or "codex" model');
   if (!Number.isInteger(loop.maxJudgements) || loop.maxJudgements < 1 || loop.maxJudgements > 10) errors.push("loop.maxJudgements must be a whole number from 1 to 10");
   if (errors.length) return { ok: false, file: loaded.file, errors };
   return { ok: true, file: loaded.file, config: loaded.config, loop };
@@ -66,7 +73,7 @@ export function loadLoop(env = process.env) {
 function settings() {
   const loaded = loadLoop();
   if (!loaded.ok) {
-    answer(false, ["The Loop settings have problems:", ...loaded.errors.map((e) => `- ${e}`)], "tell the user what to fix, then run the same command again. Do not open the config yourself.");
+    answer(false, ["The Loop settings have problems:", ...loaded.errors.map((e) => `- ${e}`)], "ask the user to fix them in the Arbiter panel, then run the same command again. Do not open the config yourself.");
     return null;
   }
   return loaded;
@@ -218,14 +225,21 @@ function requestText(step, plan, verdictPath) {
   ].join("\n");
 }
 
-// What the Arbiter is told when it takes over as the lead of the Loop's Orchestration run.
-function leadNext({ dir, runDir, question }) {
+function leadPrompt({ repo, runDir, question }) {
   return [
-    `lead this Orchestration run yourself, as the orchestration skill (${ORCH_SKILL}) says, from its section 2. You are its lead now; you stay the Arbiter of the Loop.`,
-    `The run folder is ${runDir}. request.md in it is written and final: never change it. Skip section 1: the Loop is unattended, so ask the user nothing and decide anything left open yourself in the plan. Build only what request.md lists.`,
-    `Escalations (section 4): fix ordinary defects and gaps in the plan as the skill says. If a task escalates on a question that no change to the plan can settle and that the Committee can judge (what is right for this code, decided from evidence in the repository), write it to ${question}: the question in one sentence, then the facts and the files that matter. Write at most one question, and only for a real escalation, never because something could be better. A question only the user can answer (their preference, an account, money) stays in the outcome and does not go in that file.`,
-    `End with finish (section 5). When outcome.md exists in the run folder, run: ${cmdLine("next", dir)}`,
-  ].join(" ");
+    "Role: orchestration lead",
+    "You are the lead of an Orchestration run that the Arbiter Loop started. It runs unattended: nobody will answer a question, so never ask one.",
+    `- The orchestration skill (read it first and follow it as the lead): ${ORCH_SKILL}`,
+    `- The runner: node "${ORCHESTRATE}"`,
+    `- Repository: ${repo}`,
+    `- Your run folder, already created: ${runDir}. request.md in it is written and final: never change it.`,
+    "",
+    "Follow the skill from section 2, with these changes:",
+    "1. Skip section 1: the run exists and there is nobody to ask. Decide anything open yourself and write it into the plan.",
+    "2. Build only what request.md lists.",
+    `3. Escalations (section 4): fix ordinary defects and gaps in the plan as the skill says. If a task escalates on a question that no change to the plan can settle and that the Committee can judge (what is right for this code, decided from evidence in the repository), write it to ${question}: the question in one sentence, then the facts and the files that matter. Write at most one question, and only for a real escalation, never because something could be better. A question only the user can answer (their preference, an account, money) stays in the outcome and does not go in that file.`,
+    "4. End with finish (section 5). The run is over when outcome.md exists in the run folder.",
+  ].join("\n");
 }
 
 async function cmdNext() {
@@ -254,26 +268,46 @@ async function cmdNext() {
   saveLoop(dir, state);
   if (!plan.build.length) return end(dir, state, `judgement ${i + 1} left nothing to build`);
 
-  const made = runner(ORCHESTRATE, ["new", "--repo", state.repo, "--lead", state.arbiter, "--title", `${state.title} j${i + 1}`, ...(state.base ? ["--base", state.base] : [])]);
+  const made = runner(ORCHESTRATE, ["new", "--repo", state.repo, "--lead", s.loop.lead.family, "--title", `${state.title} j${i + 1}`, ...(state.base ? ["--base", state.base] : [])]);
   if (!made.ok) return answer(false, ["Orchestration could not start:", ...made.lines], `${made.next || "ask the user to fix it."} Then run: ${cmdLine("next", dir)}`);
   writeFileSync(path.join(made.dir, "request.md"), requestText(step, plan, verdictPath));
   mkdirSync(passDir(dir, i), { recursive: true });
   step.run = made.dir;
   saveLoop(dir, state);
-  return answer(
-    true,
-    [`Judgement ${i + 1} ended ${status}. Items to build: ${step.build.join(", ")}.${step.waiting.length ? ` Waiting on the user: ${step.waiting.join(", ")}.` : ""}`, `Orchestration run created: ${made.dir}`],
-    leadNext({ dir, runDir: made.dir, question: questionPath(dir, i) }),
-    { run: made.dir },
-  );
+  return runLead(dir, state, i, s);
+}
+
+// The lead is a fresh agent with no time limit. This command returns when it exits.
+async function runLead(dir, state, i, s) {
+  const step = state.steps[i];
+  trackStarts((pid) => {
+    state.leadPid = pid;
+    saveLoop(dir, state);
+  });
+  const res = await runAgent(s.loop.lead, {
+    launcher: s.config.launcher,
+    name: `loop${pad(state.loop)}-lead-${i + 1}`,
+    title: `Loop ${pad(state.loop)} lead ${i + 1}`,
+    label: `loop${pad(state.loop)}`,
+    cwd: step.run,
+    addDirs: [state.repo, dir],
+    profile: "lead",
+    prompt: leadPrompt({ repo: state.repo, runDir: step.run, question: questionPath(dir, i) }),
+    timeoutMs: null,
+  });
+  step.leadLog = res.logFile;
+  delete state.leadPid;
+  saveLoop(dir, state);
+  return afterRun(dir, state, i);
 }
 
 function afterRun(dir, state, i) {
   const step = state.steps[i];
+  if (state.leadPid && alive(state.leadPid)) return answer(false, [`The Orchestration lead for judgement ${i + 1} is still running (process ${state.leadPid}).`], "wait for it; do not start a second one.");
   if (state.stopped) return end(dir, state, "it was stopped");
   const outcome = readIfExists(path.join(step.run, "outcome.md"));
   if (!outcome) {
-    return answer(false, [`Orchestration run ${path.basename(step.run)} has not finished: ${step.run} has no outcome.md.`], leadNext({ dir, runDir: step.run, question: questionPath(dir, i) }));
+    return end(dir, state, `the Orchestration lead for judgement ${i + 1} stopped before the run finished; ${step.run} is left as it is${step.leadLog ? ` (log: ${step.leadLog})` : ""}`);
   }
   step.outcome = (/^status:\s*(\S+)/m.exec(outcome) || [])[1] || "unknown";
   const qPath = questionPath(dir, i);
@@ -285,15 +319,15 @@ function afterRun(dir, state, i) {
   step.question = qPath;
   saveLoop(dir, state);
   if (state.steps.length >= state.maxJudgements) {
-    addWaiting(dir, `The Orchestration run's question after judgement ${i + 1}`, [`The Loop had already used its ${state.maxJudgements} judgements. The question (${qPath}):`, "", ...question.split("\n").map((l) => `> ${l}`)]);
-    return end(dir, state, `the Orchestration run asked the Committee a question, but the Loop had used its ${state.maxJudgements} judgements`);
+    addWaiting(dir, `The Orchestration lead's question after judgement ${i + 1}`, [`The Loop had already used its ${state.maxJudgements} judgements. The question (${qPath}):`, "", ...question.split("\n").map((l) => `> ${l}`)]);
+    return end(dir, state, `the lead asked the Committee a question, but the Loop had used its ${state.maxJudgements} judgements`);
   }
   const started = startJudgement(dir, state);
   if (started.refused) return end(dir, state, `the next judgement could not start: ${started.refused.lines.join(" ")}`);
   return answer(
     true,
-    [`Orchestration run ${path.basename(step.run)} finished (${step.outcome}) with a question for the Committee: ${qPath}`, `Judgement ${state.steps.length} of ${state.maxJudgements}: ${started.step.judgement}`],
-    `judge the question in ${qPath} as the committee skill says, but ask the user nothing: the Loop is unattended. Write round-1/document.md from the question and the facts you wrote down as the lead, with their files in "## Evidence". ${started.next} When finish has run, run: ${cmdLine("next", dir)}`,
+    [`Orchestration run ${path.basename(step.run)} finished (${step.outcome}). The lead asked the Committee a question: ${qPath}`, `Judgement ${state.steps.length} of ${state.maxJudgements}: ${started.step.judgement}`],
+    `judge the question in ${qPath} as the committee skill says, but ask the user nothing: the Loop is unattended. Write round-1/document.md from the question and the facts the lead gave, with their files in "## Evidence". ${started.next} When finish has run, run: ${cmdLine("next", dir)}`,
     { judgement: started.step.judgement },
   );
 }
@@ -312,6 +346,7 @@ function cmdStop() {
   if (!dir) return;
   state.stopped = true;
   saveLoop(dir, state);
+  if (state.leadPid) killTree(state.leadPid);
   const step = state.steps[state.steps.length - 1];
   if (step?.run && existsSync(path.join(step.run, "run.json"))) runner(ORCHESTRATE, ["stop", "--dir", step.run]);
   else if (step && existsSync(path.join(step.judgement, "run.json"))) runner(COMMITTEE, ["stop", "--dir", step.judgement]);
