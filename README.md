@@ -1,2 +1,2 @@
-# claude-skills
-Claude skills that I use the most
+# Skills
+Skills that I use the most
