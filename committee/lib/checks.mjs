@@ -117,7 +117,8 @@ export function checkCitations(item, ctx) {
   if (!item.sources.length) return "no source cited";
   if (item.ruledOut && !item.how) return 'says "ruled out" without a "How:" line';
   for (const raw of item.sources) {
-    const src = raw.replace(/^`|`$/g, "");
+    // A note in parentheses after the path ("src/ (searched for push)") is not part of it.
+    const src = raw.replace(/^`|`$/g, "").replace(/\s*\([^()]*\)\s*$/, "").replace(/^`|`$/g, "");
     if (/^https?:\/\//i.test(src) || /^cmd\s*:/i.test(src)) continue;
     const { file, start, ranges } = splitLines(src);
     // A folder is a fair source for a search ("searched src/ for X"), but it has no lines.

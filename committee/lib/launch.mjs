@@ -63,6 +63,14 @@ function agentEnv(spec, env) {
   return out;
 }
 
+// Claude permission rules match absolute paths in POSIX form, starting with "//"; on Windows
+// C:\Users\x becomes /c/Users/x. The relative "./**" rule alone was not always honoured for new files.
+function rulePath(dir) {
+  const abs = path.resolve(dir).replace(/\\/g, "/");
+  const drive = /^([A-Za-z]):\/(.*)$/.exec(abs);
+  return drive ? `/${drive[1].toLowerCase()}/${drive[2]}` : abs;
+}
+
 // Permission profiles. "analyst" reads anything and writes only its own working folder; "tester"
 // works inside a throwaway git worktree and may run commands there.
 function cliArgs(spec, { profile, cwd, addDirs }) {
@@ -75,7 +83,7 @@ function cliArgs(spec, { profile, cwd, addDirs }) {
       args.push(
         "--permission-mode", "dontAsk",
         // Edit rules also cover Write. No shell: members only read and write files.
-        "--allowedTools", "Read", "Grep", "Glob", "Edit(./**)",
+        "--allowedTools", "Read", "Grep", "Glob", "Edit(./**)", `Edit(/${rulePath(cwd)}/**)`,
       );
     }
     for (const d of addDirs) args.push("--add-dir", d);

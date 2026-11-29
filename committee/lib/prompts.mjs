@@ -1,5 +1,7 @@
 // What each fresh agent is told. Members get their rules from member.md beside the runner;
 // the other roles are small enough that the whole job fits here.
+import path from "node:path";
+
 const list = (lines) => lines.filter(Boolean).join("\n");
 
 export function memberPrompt({ seat, judgement, round, rulesPath, repo, docPath, cwd, handoffPath, bonus, testPath, outputPath }) {
@@ -16,7 +18,7 @@ export function memberPrompt({ seat, judgement, round, rulesPath, repo, docPath,
       : "- There is no handoff for you: start from the round document.",
     bonus ? `- This is the extra round after the evidence run. The test is in ${testPath} and its raw output in ${outputPath}.` : "",
     "",
-    "Write handoff.md first. Your very last step is writing evidence.md, in one go, once it is complete. Do not reply with a summary: the files are the result.",
+    `Write ${path.join(cwd, "handoff.md")} first. Your very last step is writing ${path.join(cwd, "evidence.md")}, in one go, once it is complete. Write nothing anywhere else. Do not reply with a summary: the files are the result.`,
   ]);
 }
 

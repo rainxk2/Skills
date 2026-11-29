@@ -98,7 +98,7 @@ test("a full judgement: rounds, handoff checks, evidence run, bonus round, audit
   const h2 = read(dir, "round-1", "c2", "handoff.md");
   assert.match(h2, /failed R1 \(runner\): cited file not found: src\/missing.js/);
   assert.match(h2, /failed R1 \(runner\): says "ruled out" without a "How:" line/);
-  assert.match(h2, /### First note from c2\n- Source: src\/worker.js:1\n- Found: the worker pops.\n- Check: verified R1/, "a first heading after a byte-order mark is still checked");
+  assert.match(h2, /### First note from c2\n- Source: src\/worker.js:1 \(the loop\)\n- Found: the worker pops.\n- Check: verified R1/, "a first heading after a byte-order mark is still checked");
 
   const calls1 = s.calls();
   const members = calls1.filter((c) => c.role === "committee member");
@@ -107,6 +107,7 @@ test("a full judgement: rounds, handoff checks, evidence run, bonus round, audit
   assert.ok(claudeMember.args.includes("dontAsk"));
   assert.ok(claudeMember.args.includes("Edit(./**)"));
   assert.ok(!claudeMember.args.some((a) => a.startsWith("Bash")), "members get no shell");
+  assert.ok(claudeMember.args.includes(`Edit(/${path.join(dir, "round-1", "c1")}/**)`), "the seat folder is also allowed by absolute path");
   const codexMember = members.find((c) => c.family === "codex");
   assert.ok(!codexMember.args.includes("--add-dir"), "a Codex member gets no extra writable folder");
   assert.ok(codexMember.args.includes("service_tier=fast"));

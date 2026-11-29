@@ -250,7 +250,7 @@ async function checkHandoff(ctx, seat) {
     });
   }
   writeFileSync(file, renderHandoff(handoff));
-  return { failed, missing: false };
+  return { failed, missing: !handoff.items.length };
 }
 
 async function cmdRound() {
@@ -300,7 +300,7 @@ async function cmdRound() {
     const after = repoChanges(run.repo);
     const lines = [`Round ${n}${bonus ? " (the extra round after the evidence run)" : ` of ${run.maxRounds}`}: both members finished.`];
     const failed = checks.c1.failed + checks.c2.failed;
-    lines.push(`Handoff check: ${failed} ${failed === 1 ? "note" : "notes"} failed (C1 ${checks.c1.failed}, C2 ${checks.c2.failed}).${SEATS.filter((s) => checks[s].missing).map((s) => ` ${s.toUpperCase()} wrote no handoff.`).join("")}`);
+    lines.push(`Handoff check: ${failed} ${failed === 1 ? "note" : "notes"} failed (C1 ${checks.c1.failed}, C2 ${checks.c2.failed}).${SEATS.filter((s) => checks[s].missing).map((s) => ` ${s.toUpperCase()} wrote no handoff notes.`).join("")}`);
     if (before !== null && after !== before) lines.push(`Warning: the repository changed during this round. Members must not edit it. git status now shows:\n${after}`);
     const files = SEATS.map((s) => path.relative(dir, evidencePath(dir, n, s))).join(" and ");
     const next = bonus

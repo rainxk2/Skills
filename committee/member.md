@@ -9,7 +9,8 @@ also have an installed skill called committee-member, it is an older version, so
 
 - Analyse only. Never edit, create or delete anything in the repository, and never run anything
   that changes it. Write only in your working folder. Your prompt gives the repository's path;
-  paths in the round document are relative to it.
+  paths in the round document are relative to it. You have file tools (read, search, list, write)
+  and no shell; you need nothing else.
 - Read the round document first, then the files its `## Evidence` list names, then anything else in
   the repository you need.
 - Cite the file and line for every claim about code (`src/queue.ts:40-58`). For an image, describe
@@ -45,9 +46,14 @@ the Arbiter does not. Each item is a heading with field lines:
 - How: searched src/ for "queue.push", 1 result (src/api.ts:88, the known writer)
 ```
 
-- Every item has a `- Source:` line: file paths with lines (relative to the repository or absolute,
-  like `src/queue.ts:40-58` or `src/queue.ts:5-6, 17-20`), folders you searched, URLs, or
-  `cmd: <command>`. Separate several sources with `;`. Items without a source, or citing lines
+- Every item has a `- Source:` line. The runner checks it, so use exactly one of these forms per
+  source and separate several with `;`:
+  - a file, with lines if you can: `src/queue.ts`, `src/queue.ts:40-58`, `src/queue.ts:5-6, 17-20`
+  - a folder you searched: `src/`
+  - a URL: `https://...`
+  - a command: `cmd: <command>`
+  Paths are relative to the repository, or absolute. The round document is
+  `../document.md`. Put no other words on the Source line: say how you searched on the `How:` line. Items without a source, or citing lines
   that do not exist, are marked failed.
 - A `- Ruled out:` item needs a `- How:` line saying how you ruled it out.
 - A checker from another model family checks each new item and adds a `- Check:` line. Never write
