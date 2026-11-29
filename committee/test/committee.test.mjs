@@ -1,0 +1,321 @@
+// End-to-end tests of the runner with fake `claude` and `codex` executables. Run with:
+//   node --test committee/test/
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { checkCitations, checkQuotes, checkVerdict, citedRefs, claims, parseHandoff, parseVerdict, splitLines } from "../lib/checks.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const runner = path.join(here, "..", "committee.mjs");
+const installer = path.join(here, "..", "install.mjs");
+
+function sandbox(configChanges = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), "committee-test-"));
+  const home = path.join(root, "home");
+  const repo = path.join(root, "repo");
+  const bin = path.join(root, "bin");
+  for (const d of [home, path.join(repo, "src"), bin]) mkdirSync(d, { recursive: true });
+  writeFileSync(path.join(repo, "src", "queue.js"), "const queue = [];\nexport const push = (m) => queue.push(m);\nexport const pop = () => queue.shift();\n");
+  writeFileSync(path.join(repo, "src", "worker.js"), "import { pop } from './queue.js';\nwhile (pop()) {}\n");
+  const git = (...a) => spawnSync("git", ["-C", repo, ...a], { encoding: "utf8" });
+  git("init", "-q");
+  git("-c", "user.email=t@t", "-c", "user.name=t", "add", ".");
+  git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
+  for (const fam of ["claude", "codex"]) {
+    const file = path.join(bin, fam);
+    writeFileSync(file, `#!/bin/sh\nexec node "${path.join(here, "fake-agent.mjs")}" ${fam} "$@"\n`);
+    chmodSync(file, 0o755);
+  }
+  const env = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    COMMITTEE_HOME: path.join(home, ".committee"),
+    COMMITTEE_JUDGEMENTS: path.join(root, "judgements"),
+    COMMITTEE_CLAUDE_BIN: path.join(bin, "claude"),
+    COMMITTEE_CODEX_BIN: path.join(bin, "codex"),
+    FAKE_LOG: path.join(root, "calls.jsonl"),
+    FAKE_SCENARIO: path.join(root, "scenario.json"),
+    FAKE_REPO: repo,
+    OPENAI_API_KEY: "sk-test",
+  };
+  delete env.CLAUDE_CONFIG_DIR;
+  delete env.CODEX_HOME;
+  const install = spawnSync(process.execPath, [installer], { env, encoding: "utf8" });
+  assert.equal(install.status, 0, install.stdout + install.stderr);
+  const cfgFile = path.join(env.COMMITTEE_HOME, "config.json");
+  const cfg = JSON.parse(readFileSync(cfgFile, "utf8"));
+  writeFileSync(cfgFile, JSON.stringify({ ...cfg, ...configChanges }, null, 2));
+  const run = (...a) => {
+    const r = spawnSync(process.execPath, [runner, ...a, "--json"], { env, encoding: "utf8" });
+    let out;
+    try {
+      out = JSON.parse(r.stdout);
+    } catch {
+      throw new Error(`not JSON (exit ${r.status}): ${r.stdout}\n${r.stderr}`);
+    }
+    return { status: r.status, ...out };
+  };
+  const calls = () => (existsSync(env.FAKE_LOG) ? readFileSync(env.FAKE_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
+  const scenario = (s) => writeFileSync(env.FAKE_SCENARIO, JSON.stringify(s));
+  return { root, home, repo, env, run, calls, scenario };
+}
+
+const read = (...p) => readFileSync(path.join(...p), "utf8");
+const write = (file, text) => {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, text);
+};
+const doc1 = "# Problem\n\nShould the queue stay in memory?\n\n## Evidence\n\n- src/queue.js\n- `src/worker.js`\n";
+const positions = (a, b) =>
+  `${doc1}\nThe members disagree on where the queue lives. One position is your own, the other is the other member's.\n\n## Position A\n\n> ${a}\n\n## Position B\n\n> ${b}\n`;
+const C1 = "C1 recommends keeping the queue in memory because only the worker reads it";
+const C2 = "C2 recommends moving the queue to SQLite because messages may be lost";
+
+function start(s, title = "queue") {
+  const r = s.run("new", "--repo", s.repo, "--arbiter", "claude", "--title", title);
+  assert.equal(r.ok, true, r.lines.join("\n"));
+  write(path.join(r.dir, "round-1", "document.md"), doc1);
+  return r.dir;
+}
+
+test("a full judgement: rounds, handoff checks, evidence run, bonus round, audit", () => {
+  const s = sandbox();
+  s.scenario({ crashOnce: ["c1-r1"], badCitation: ["c2-r1"], ruledOutNoHow: ["c2-r1"] });
+  const dir = start(s);
+  assert.match(dir, /judgement-001$/);
+
+  const r1 = s.run("round", "--dir", dir, "--round", "1");
+  assert.equal(r1.ok, true, r1.lines.join("\n"));
+  assert.deepEqual(r1.failures, { c1: 0, c2: 2 });
+  const h1 = read(dir, "round-1", "c1", "handoff.md");
+  assert.match(h1, /- Check: verified R1: checked Round 1 note from c1/);
+  assert.doesNotMatch(h1, /R0/, "a member's own Check line never survives");
+  const h2 = read(dir, "round-1", "c2", "handoff.md");
+  assert.match(h2, /failed R1 \(runner\): cited file not found: src\/missing.js/);
+  assert.match(h2, /failed R1 \(runner\): says "ruled out" without a "How:" line/);
+  assert.ok(!existsSync(path.join(dir, "round-1", "c1", "evidence.draft.md")));
+
+  const calls1 = s.calls();
+  const members = calls1.filter((c) => c.role === "committee member");
+  assert.equal(members.length, 3, "C1 crashed once and was restarted");
+  const claudeMember = members.find((c) => c.family === "claude");
+  assert.ok(claudeMember.args.includes("dontAsk"));
+  assert.ok(claudeMember.args.includes("Write(./**)"));
+  const codexMember = members.find((c) => c.family === "codex");
+  assert.ok(!codexMember.args.includes("--add-dir"), "a Codex member gets no extra writable folder");
+  assert.ok(codexMember.args.includes("service_tier=fast"));
+  assert.ok(codexMember.args.includes("features.fast_mode=true"));
+  assert.ok(!claudeMember.args.includes("--settings"), "Claude fast mode is never turned on");
+  assert.equal(claudeMember.args[claudeMember.args.indexOf("--model") + 1], "claude-opus-5-5");
+  const checkers = calls1.filter((c) => c.role === "handoff checker");
+  assert.deepEqual(checkers.map((c) => c.family).sort(), ["claude", "codex"], "each seat is checked by the other family");
+  const apiChecker = checkers.find((c) => c.family === "codex");
+  assert.match(apiChecker.env.CODEX_HOME, /\.codex-api$/);
+  assert.equal(apiChecker.env.OPENAI_API_KEY, "set", "an api seat keeps its key");
+  assert.equal(codexMember.env.OPENAI_API_KEY, null, "a subscription seat never sees an API key");
+
+  // Round 2: a paraphrased quote is refused before anyone starts.
+  write(path.join(dir, "round-2", "document.md"), positions("C1 thinks memory is fine", C2));
+  const bad = s.run("round", "--dir", dir, "--round", "2");
+  assert.equal(bad.ok, false);
+  assert.match(bad.lines[0], /Position A quote 1 .* is not word for word/);
+  assert.match(bad.lines[0], /3 retries left/);
+  write(path.join(dir, "round-2", "document.md"), positions(C1, C2));
+  const r2 = s.run("round", "--dir", dir, "--round", "2");
+  assert.equal(r2.ok, true, r2.lines.join("\n"));
+  const h21 = read(dir, "round-2", "c1", "handoff.md");
+  assert.match(h21, /### Round 1 note from c1\n- Source: src\/queue.js:1-3\n- Found: the queue is an array.\n- Check: verified R1/, "a carried item keeps its mark");
+  assert.match(h21, /### Round 2 note from c1[\s\S]*- Check: verified R2/);
+  const checker2 = s.calls().filter((c) => c.role === "handoff checker").length;
+  assert.equal(checker2, 4);
+
+  // needs-evidence: the runner runs the test and the bonus round is allowed.
+  write(
+    path.join(dir, "verdict.md"),
+    `---\nstatus: needs-evidence\nrounds: 2 of 5\ndecided-by: no movement. Both kept their positions.\ntest: count lost messages under load\nif-true: no loss, so Position A holds\nif-false: loss, so Position B holds\nsize: small\nsize-reason: one command\n---\n\nThe members split on durability.\n\n## Claims\n\n1. Only the worker reads the queue (src/worker.js:1-2).\n`,
+  );
+  const ev = s.run("finish", "--dir", dir);
+  assert.equal(ev.ok, true, ev.lines.join("\n"));
+  assert.match(ev.lines[0], /Evidence run done. Result: true/);
+  assert.match(read(dir, "evidence-run", "output.txt"), /exit code 0[\s\S]*lost messages: 0/);
+  assert.match(read(dir, "evidence-run", "test.md"), /## Result\n\nResult: true\./);
+  const worktrees = spawnSync("git", ["-C", s.repo, "worktree", "list"], { encoding: "utf8" }).stdout.trim().split("\n");
+  assert.equal(worktrees.length, 1, "the throwaway worktree is gone");
+
+  const early = s.run("finish", "--dir", dir);
+  assert.equal(early.ok, false);
+  assert.match(early.lines[0], /extra round 3 has not run/);
+
+  write(path.join(dir, "round-3", "document.md"), `${doc1}\nThe test came back true: see evidence-run/test.md and evidence-run/output.txt.\n`);
+  const r3 = s.run("round", "--dir", dir, "--round", "3");
+  assert.equal(r3.ok, true, r3.lines.join("\n"));
+  assert.match(r3.lines[0], /the extra round after the evidence run/);
+  const r4 = s.run("round", "--dir", dir, "--round", "4");
+  assert.equal(r4.ok, false, "only one extra round");
+
+  // A second needs-evidence is refused.
+  const again = s.run("finish", "--dir", dir);
+  assert.equal(again.ok, false);
+  assert.match(again.lines.join("\n"), /already had its one evidence run/);
+
+  write(
+    path.join(dir, "verdict.md"),
+    `---\nstatus: converged\nrounds: 3 of 5\ndecided-by: evidence. The test showed no lost messages.\n---\n\nKeep the queue in memory.\n\n## Claims\n\n1. Only the worker reads the queue (src/worker.js:1-2).\n2. The test lost no messages (evidence-run/output.txt).\n3. A claim with no citation.\n`,
+  );
+  const fin = s.run("finish", "--dir", dir);
+  assert.equal(fin.ok, true, fin.lines.join("\n"));
+  const verdict = read(dir, "verdict.md");
+  const parsed = parseVerdict(verdict);
+  assert.equal(parsed.fields.done, "true");
+  assert.equal(parsed.fields.audit, "2 supported, 1 not checked");
+  assert.match(verdict, /## Audit[\s\S]*1\. Supported[\s\S]*3\. Not checked: the claim cites no evidence/);
+  assert.ok(!existsSync(path.join(dir, "run.json")), "run.json is deleted on a clean finish");
+  assert.ok(!existsSync(path.join(dir, ".audit")));
+  const auditors = s.calls().filter((c) => c.role === "verdict auditor");
+  assert.ok(auditors.every((c) => c.family === "codex"), "a Claude Arbiter is audited by Codex");
+  const status = s.run("status", "--dir", dir);
+  assert.match(status.lines[0], /This judgement is finished/);
+});
+
+test("quotes that keep failing end the judgement", () => {
+  const s = sandbox();
+  const dir = start(s);
+  assert.equal(s.run("round", "--dir", dir, "--round", "1").ok, true);
+  write(path.join(dir, "round-2", "document.md"), positions(C1, C1));
+  for (let i = 0; i < 3; i += 1) assert.match(s.run("round", "--dir", dir, "--round", "2").lines[0], /retr/);
+  const last = s.run("round", "--dir", dir, "--round", "2");
+  assert.match(last.lines[0], /No retries are left/);
+  assert.match(last.next, /failed-procedural/);
+  assert.match(s.run("round", "--dir", dir, "--round", "2").lines[0], /cannot continue/);
+  write(path.join(dir, "verdict.md"), "---\nstatus: failed-procedural\nreason: the quotes could not be copied\n---\n\nStopped.\n");
+  const fin = s.run("finish", "--dir", dir);
+  assert.equal(fin.ok, true, fin.lines.join("\n"));
+  assert.ok(existsSync(path.join(dir, "run.json")), "run.json is kept when a judgement fails");
+});
+
+test("changed evidence stops the judgement; the round limit holds", () => {
+  const s = sandbox({ maxRounds: 3 });
+  const dir = start(s);
+  assert.equal(s.run("round", "--dir", dir, "--round", "1").ok, true);
+  for (const n of [2, 3]) {
+    write(path.join(dir, `round-${n}`, "document.md"), positions(C1, C2));
+    const r = s.run("round", "--dir", dir, "--round", String(n));
+    assert.equal(r.ok, true, r.lines.join("\n"));
+  }
+  assert.match(s.run("round", "--dir", dir, "--round", "3").lines[0], /already finished/);
+  const cap = s.run("round", "--dir", dir, "--round", "4");
+  assert.match(cap.lines[0], /above the round limit \(3\)/);
+
+  const dir2 = start(s, "second");
+  assert.match(dir2, /judgement-002$/);
+  assert.equal(s.run("round", "--dir", dir2, "--round", "1").ok, true);
+  writeFileSync(path.join(s.repo, "src", "queue.js"), "changed\n");
+  write(path.join(dir2, "round-2", "document.md"), positions(C1, C2));
+  const r = s.run("round", "--dir", dir2, "--round", "2");
+  assert.match(r.lines[0], /changed or vanished after round 1/);
+});
+
+test("a dropped evidence path, a skipped round and a stop are refused cleanly", () => {
+  const s = sandbox();
+  const dir = start(s);
+  assert.match(s.run("round", "--dir", dir, "--round", "2").lines[0], /Round 1 has not finished/);
+  assert.equal(s.run("round", "--dir", dir, "--round", "1").ok, true);
+  write(path.join(dir, "round-2", "document.md"), positions(C1, C2).replace("- `src/worker.js`\n", ""));
+  assert.match(s.run("round", "--dir", dir, "--round", "2").lines[0], /missing src\/worker.js/);
+  assert.equal(s.run("stop", "--dir", dir).ok, true);
+  assert.match(s.run("round", "--dir", dir, "--round", "2").lines[0], /it was stopped/);
+  write(path.join(dir, "verdict.md"), "---\nstatus: stopped\nreason: the user stopped it\n---\n");
+  assert.equal(s.run("finish", "--dir", dir).ok, true);
+});
+
+test("a member that never renames its draft is restarted, then the round fails", () => {
+  const s = sandbox();
+  s.scenario({ noRename: ["c2-r1"] });
+  const dir = start(s);
+  const r = s.run("round", "--dir", dir, "--round", "1");
+  assert.equal(r.ok, false);
+  assert.match(r.lines.join("\n"), /C2 stopped without writing evidence.md after 3 restarts/);
+  assert.equal(s.calls().filter((c) => c.role === "committee member" && c.family === "codex").length, 4);
+});
+
+test("checker and auditor quotes that are not in the files do not count", () => {
+  const s = sandbox();
+  s.scenario({ checkerFakeQuotes: true, auditorFakeQuotes: true });
+  const dir = start(s);
+  const r = s.run("round", "--dir", dir, "--round", "1");
+  assert.deepEqual(r.failures, { c1: 1, c2: 1 });
+  assert.match(read(dir, "round-1", "c1", "handoff.md"), /failed R1: the checker's quotes were not found/);
+  write(path.join(dir, "verdict.md"), "---\nstatus: converged\nrounds: 1 of 5\ndecided-by: agreement. Both agree.\n---\n\n## Claims\n\n1. The worker pops (src/worker.js).\n");
+  const fin = s.run("finish", "--dir", dir);
+  assert.match(read(dir, "verdict.md"), /1\. Unconfirmed/);
+  assert.equal(fin.ok, true);
+});
+
+test("a needs-build test ends as a reason to write conditional", () => {
+  const s = sandbox();
+  const dir = start(s);
+  assert.equal(s.run("round", "--dir", dir, "--round", "1").ok, true);
+  write(path.join(dir, "verdict.md"), "---\nstatus: needs-evidence\nrounds: 1 of 5\ndecided-by: no movement. Split.\ntest: build a load harness\nif-true: A\nif-false: B\nsize: needs-build\nsize-reason: no harness exists\n---\n\n## Claims\n\n1. x (src/queue.js:1).\n");
+  const r = s.run("finish", "--dir", dir);
+  assert.match(r.lines[0], /not connected to the Committee yet/);
+  assert.match(r.next, /status conditional/);
+  write(path.join(dir, "verdict.md"), "---\nstatus: conditional\nrounds: 1 of 5\ndecided-by: no movement. The test needs a harness.\n---\n\n## Claims\n\n1. x (src/queue.js:1).\n");
+  assert.equal(s.run("finish", "--dir", dir).ok, true);
+});
+
+test("installer keeps an older committee skill unless told to replace it", () => {
+  const s = sandbox();
+  const old = path.join(s.home, ".claude", "skills", "committee");
+  write(path.join(old, "SKILL.md"), "old");
+  rmSync(path.join(old, "committee.mjs"));
+  let r = spawnSync(process.execPath, [installer], { env: s.env, encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /older committee skill/);
+  r = spawnSync(process.execPath, [installer, "--replace-old"], { env: s.env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stdout);
+  assert.ok(existsSync(path.join(old, "committee.mjs")));
+  assert.ok(!existsSync(path.join(old, "test")), "tests are not installed");
+  r = spawnSync(process.execPath, [installer, "--check"], { env: s.env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stdout);
+});
+
+test("config: named models, Claude fast locked off, fast needs the cli launcher", () => {
+  const s = sandbox();
+  const cfgFile = path.join(s.env.COMMITTEE_HOME, "config.json");
+  const base = JSON.parse(readFileSync(cfgFile, "utf8"));
+  const check = (changes) => {
+    writeFileSync(cfgFile, JSON.stringify({ ...base, ...changes }));
+    return s.run("new", "--repo", s.repo, "--arbiter", "claude");
+  };
+  assert.equal(check({}).ok, true);
+  assert.equal(check({ checkers: { claude: "luna-subscription", codex: "haiku" } }).ok, true, "Luna can still run on the subscription");
+  let r = check({ models: { ...base.models, opus: { ...base.models.opus, fast: true } } });
+  assert.match(r.lines.join("\n"), /models.opus.fast must be false: fast mode is not available for Claude models/);
+  r = check({ seats: { c1: "gemini", c2: "astra" } });
+  assert.match(r.lines.join("\n"), /seats.c1 names "gemini", which is not in models/);
+  r = check({ launcher: "paseo" });
+  assert.match(r.lines.join("\n"), /seats.c2: fast mode works only with the cli launcher/);
+  r = check({ checkers: { claude: "opus", codex: "haiku" } });
+  assert.match(r.lines.join("\n"), /checkers.claude must be a codex model/);
+});
+
+test("plain checks", () => {
+  assert.deepEqual(splitLines("src/a.ts:12-30"), { file: "src/a.ts", start: 12, end: 30 });
+  assert.deepEqual(splitLines("src/a.ts#L5-L9"), { file: "src/a.ts", start: 5, end: 9 });
+  assert.deepEqual(splitLines("C:\\x\\a.ts:4"), { file: "C:\\x\\a.ts", start: 4, end: 4 });
+  const s = sandbox();
+  const ctx = { repo: s.repo, dir: s.root };
+  const items = parseHandoff("# H\n\n### A\n- Source: src/queue.js:3\n- Found: x\n\n### B\n- Source: src/queue.js:9\n\n### C\n- Found: nothing\n\n### D\n- Source: src/; cmd: rg push\n- Ruled out: a writer\n- How: rg push, 1 result\n").items;
+  assert.deepEqual(items.map((i) => checkCitations(i, ctx)), [null, "cited lines 9-9 are outside queue.js (3 lines)", "no source cited", null]);
+  assert.deepEqual(checkQuotes(positions("a b", "c"), { c1: "x a  b y", c2: "c" }, 1), []);
+  assert.match(checkQuotes("# x\n", { c1: "", c2: "" }, 1)[0], /needs a "## Position A"/);
+  assert.deepEqual(citedRefs("Only (src/a.ts:1-3, round-1/c1/evidence.md) and `b/c.md` but not (see above)"), ["src/a.ts:1-3", "round-1/c1/evidence.md", "b/c.md"]);
+  assert.equal(claims("## Claims\n\n1. one (a/b.ts)\n   continued\n2. two\n").length, 2);
+  assert.deepEqual(checkVerdict(parseVerdict("no fields")), ["verdict.md must start with a --- block of fields (status, rounds, decided-by)"]);
+  assert.ok(checkVerdict(parseVerdict("---\nstatus: needs-evidence\nrounds: 1 of 5\ndecided-by: x\nsize: big\n---\n## Claims\n1. a (x/y.md)\n")).some((p) => /size must be/.test(p)));
+});

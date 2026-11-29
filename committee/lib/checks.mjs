@@ -1,0 +1,303 @@
+// Plain-code checks that need no model: handoff citations, Position A/B quotes, the evidence list,
+// and the verdict's fields. Each returns data; the runner decides what to do with it.
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+
+export const norm = (text) => String(text).replace(/\s+/g, " ").trim();
+export const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+const read = (file) => readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+const isFile = (p) => {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
+
+// A path in a document may be absolute, relative to the judged repository, or relative to the
+// judgement folder. Returns the first that exists, or null.
+export function resolveFile(p, { repo, dir }) {
+  const clean = p.trim().replace(/^`|`$/g, "");
+  if (!clean) return null;
+  if (path.isAbsolute(clean)) return isFile(clean) ? clean : null;
+  for (const base of [repo, dir].filter(Boolean)) {
+    const full = path.resolve(base, clean);
+    if (isFile(full)) return full;
+  }
+  return null;
+}
+
+function resolveDir(p, { repo, dir }) {
+  const clean = p.trim().replace(/^`|`$/g, "");
+  if (!clean) return null;
+  const isDir = (x) => {
+    try {
+      return statSync(x).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  if (path.isAbsolute(clean)) return isDir(clean) ? clean : null;
+  return [repo, dir].filter(Boolean).map((b) => path.resolve(b, clean)).find(isDir) || null;
+}
+
+// "src/a.ts:12-30", "src/a.ts:L12", "src/a.ts#L12-L30" or a bare path. Windows drive letters keep
+// their colon because only digits may follow the separator.
+export function splitLines(ref) {
+  const m = /^(.*?)(?::L?(\d+)(?:\s*-\s*L?(\d+))?|#L(\d+)(?:-L?(\d+))?)?$/.exec(ref.trim());
+  const start = Number(m[2] || m[4]) || null;
+  const end = Number(m[3] || m[5]) || start;
+  return { file: m[1], start, end };
+}
+
+function lineCount(file) {
+  const text = read(file);
+  return text === "" ? 0 : text.replace(/\n$/, "").split("\n").length;
+}
+
+// ---- Handoff ---------------------------------------------------------------------------------
+
+const FIELD = /^\s*[-*]\s*(source|found|ruled out|how|check)\s*:\s*(.*)$/i;
+
+// Items are `### Title` headings with `- Source:`, `- Found:`, `- Ruled out:`, `- How:` lines.
+// `- Check:` lines are written by the runner, never by a member.
+export function parseHandoff(text) {
+  const lines = String(text).replace(/\r\n/g, "\n").split("\n");
+  const head = [];
+  const items = [];
+  let cur = null;
+  for (const line of lines) {
+    if (/^###\s+/.test(line)) {
+      cur = { title: line.replace(/^###\s+/, "").trim(), lines: [], sources: [], ruledOut: false, how: false, check: null };
+      items.push(cur);
+      continue;
+    }
+    if (!cur) {
+      head.push(line);
+      continue;
+    }
+    const f = FIELD.exec(line);
+    if (f && f[1].toLowerCase() === "check") {
+      cur.check = f[2].trim();
+      continue;
+    }
+    cur.lines.push(line);
+    if (!f) continue;
+    const key = f[1].toLowerCase();
+    if (key === "source") cur.sources.push(...f[2].split(/\s*;\s*/).map((s) => s.trim()).filter(Boolean));
+    if (key === "ruled out" && f[2].trim()) cur.ruledOut = true;
+    if (key === "how" && f[2].trim()) cur.how = true;
+  }
+  for (const item of items) {
+    while (item.lines.length && !item.lines[item.lines.length - 1].trim()) item.lines.pop();
+    item.key = norm([item.title, ...item.lines].join("\n"));
+  }
+  return { head: head.join("\n").trimEnd(), items };
+}
+
+export function renderHandoff({ head, items }) {
+  const parts = [head || "# Handoff"];
+  for (const item of items) {
+    parts.push([`### ${item.title}`, ...item.lines, ...(item.check ? [`- Check: ${item.check}`] : [])].join("\n"));
+  }
+  return parts.join("\n\n") + "\n";
+}
+
+// The free check: every item cites something real, and "ruled out" says how.
+export function checkCitations(item, ctx) {
+  if (!item.sources.length) return "no source cited";
+  if (item.ruledOut && !item.how) return 'says "ruled out" without a "How:" line';
+  for (const raw of item.sources) {
+    const src = raw.replace(/^`|`$/g, "");
+    if (/^https?:\/\//i.test(src) || /^cmd\s*:/i.test(src)) continue;
+    const { file, start, end } = splitLines(src);
+    // A folder is a fair source for a search ("searched src/ for X"), but it has no lines.
+    if (!start && resolveDir(file, ctx)) continue;
+    const full = resolveFile(file, ctx);
+    if (!full) return `cited file not found: ${file}`;
+    if (start) {
+      const n = lineCount(full);
+      if (start < 1 || end < start || end > n) return `cited lines ${start}-${end} are outside ${path.basename(full)} (${n} lines)`;
+    }
+  }
+  return null;
+}
+
+// ---- Quotes ----------------------------------------------------------------------------------
+
+// Blockquote paragraphs under `## Position A` and `## Position B`.
+export function positionQuotes(doc) {
+  const out = { A: [], B: [] };
+  let side = null;
+  let level = 0;
+  let block = [];
+  const flush = () => {
+    if (side && block.length) {
+      for (const para of block.join("\n").split(/\n\s*\n/)) if (norm(para)) out[side].push(norm(para));
+    }
+    block = [];
+  };
+  for (const line of String(doc).replace(/\r\n/g, "\n").split("\n")) {
+    const h = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (h) {
+      flush();
+      const p = /^Position\s+([AB])\b/i.exec(h[2]);
+      if (p) {
+        side = p[1].toUpperCase();
+        level = h[1].length;
+      } else if (side && h[1].length <= level) side = null;
+      continue;
+    }
+    if (/^\s*>/.test(line)) block.push(line.replace(/^\s*>\s?/, ""));
+    else flush();
+  }
+  flush();
+  return out;
+}
+
+// Each quote must appear word for word in one seat's evidence, A all from one seat and B all from
+// the other. Returns a list of plain-language problems; empty means the quotes are real.
+export function checkQuotes(doc, evidence, round) {
+  const q = positionQuotes(doc);
+  const problems = [];
+  if (!q.A.length || !q.B.length) {
+    problems.push(`document.md needs a "## Position A" and a "## Position B" section, each with the member's words as "> " quotes`);
+    return problems;
+  }
+  const hay = { c1: norm(evidence.c1), c2: norm(evidence.c2) };
+  const owner = {};
+  for (const side of ["A", "B"]) {
+    const seats = new Set();
+    q[side].forEach((quote, i) => {
+      const found = ["c1", "c2"].filter((s) => hay[s].includes(quote));
+      if (!found.length) problems.push(`Position ${side} quote ${i + 1} ("${quote.slice(0, 60)}${quote.length > 60 ? "…" : ""}") is not word for word in either member's round ${round} evidence`);
+      else if (found.length === 1) seats.add(found[0]);
+    });
+    if (seats.size > 1) problems.push(`Position ${side} quotes come from both members; each position must quote one member only`);
+    owner[side] = [...seats][0];
+  }
+  if (owner.A && owner.A === owner.B) problems.push("Position A and Position B quote the same member; they must quote different members");
+  return problems;
+}
+
+// ---- Evidence list ---------------------------------------------------------------------------
+
+// Paths listed under `## Evidence` in round 1's document. The runner hashes them once and checks
+// they have not changed before every later round.
+export function evidenceList(doc) {
+  const out = [];
+  let inside = false;
+  for (const line of String(doc).replace(/\r\n/g, "\n").split("\n")) {
+    const h = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (h) {
+      inside = /^evidence\b/i.test(h[2].trim());
+      continue;
+    }
+    if (!inside) continue;
+    const m = /^\s*[-*]\s+(?:`([^`]+)`|(\S+))/.exec(line);
+    if (m) out.push(m[1] || m[2]);
+  }
+  return out;
+}
+
+// ---- Verdict ---------------------------------------------------------------------------------
+
+export const STATUSES = ["converged", "no-real-disagreement", "conditional", "needs-evidence", "failed-procedural", "stopped"];
+
+export function parseVerdict(text) {
+  const src = String(text).replace(/\r\n/g, "\n");
+  const m = /^---\n([\s\S]*?)\n---\n?/.exec(src);
+  const fields = {};
+  if (m) {
+    for (const line of m[1].split("\n")) {
+      const f = /^([A-Za-z][\w-]*)\s*:\s*(.*)$/.exec(line);
+      if (f) fields[f[1].toLowerCase()] = f[2].trim();
+    }
+  }
+  const body = m ? src.slice(m[0].length) : src;
+  return { hasFrontmatter: Boolean(m), fields, body };
+}
+
+export function renderVerdict({ fields, body }) {
+  const lines = Object.entries(fields).map(([k, v]) => `${k}: ${v}`);
+  return `---\n${lines.join("\n")}\n---\n${body.replace(/^\n*/, "\n")}`;
+}
+
+// Missing or wrong fields, in plain language. `afterEvidence` forbids a second evidence cycle.
+export function checkVerdict(parsed, { afterEvidence = false } = {}) {
+  const f = parsed.fields;
+  const problems = [];
+  if (!parsed.hasFrontmatter) return ["verdict.md must start with a --- block of fields (status, rounds, decided-by)"];
+  if (!STATUSES.includes(f.status)) problems.push(`status must be one of ${STATUSES.join(", ")}`);
+  if (["failed-procedural", "stopped"].includes(f.status)) {
+    if (!f.reason) problems.push("a failed-procedural or stopped verdict needs a reason: field");
+    return problems;
+  }
+  if (!f.rounds) problems.push('rounds: is missing (for example "rounds: 3 of 5")');
+  if (!f["decided-by"]) problems.push("decided-by: is missing");
+  if (f.status === "needs-evidence") {
+    if (afterEvidence) problems.push("this judgement already had its one evidence run: rule by the meaning decided in advance (evidence-run/test.md), or use status conditional");
+    for (const key of ["test", "if-true", "if-false", "size", "size-reason"]) if (!f[key]) problems.push(`needs-evidence requires ${key}:`);
+    if (f.size && !["small", "needs-build"].includes(f.size)) problems.push('size must be "small" or "needs-build"');
+  }
+  if (!claims(parsed.body).length) problems.push('add a "## Claims" section: a numbered list, each claim citing the files it rests on in parentheses');
+  return problems;
+}
+
+// Numbered items under `## Claims`, each with the file references it cites.
+export function claims(body) {
+  const out = [];
+  let inside = false;
+  let cur = null;
+  for (const line of String(body).split("\n")) {
+    const h = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (h) {
+      inside = /^claims\b/i.test(h[2].trim());
+      cur = null;
+      continue;
+    }
+    if (!inside) continue;
+    const item = /^\s*(\d+)[.)]\s+(.*)$/.exec(line);
+    if (item) {
+      cur = { n: Number(item[1]), text: item[2].trim() };
+      out.push(cur);
+    } else if (cur && line.trim()) cur.text += ` ${line.trim()}`;
+  }
+  for (const c of out) c.refs = citedRefs(c.text);
+  return out;
+}
+
+export function citedRefs(text) {
+  const refs = new Set();
+  const groups = [...String(text).matchAll(/`([^`]+)`|\(([^()]+)\)/g)].map((m) => m[1] || m[2]);
+  for (const g of groups) {
+    for (const part of g.split(/\s*[,;]\s*/)) {
+      const p = part.trim();
+      if (/[\\/]/.test(p) || /\.[A-Za-z0-9]{1,6}(?::|#|$)/.test(p)) refs.add(p);
+    }
+  }
+  return [...refs];
+}
+
+// The lines a reference points at, numbered, for an auditor that must see only the cited evidence.
+export function excerpt(ref, ctx, maxLines = 400) {
+  const { file, start, end } = splitLines(ref);
+  const full = resolveFile(file, ctx);
+  if (!full) return null;
+  const all = read(full).split("\n");
+  const from = start ? Math.max(1, start) : 1;
+  const to = Math.min(all.length, start ? end : all.length, from + maxLines - 1);
+  const body = all.slice(from - 1, to).map((l, i) => `${String(from + i).padStart(5)}  ${l}`).join("\n");
+  return { file: full, from, to, text: body, raw: all.slice(from - 1, to).join("\n") };
+}
+
+// A quote an agent says it relied on must exist in the file it names (or in `allowed` text).
+export function quoteIsReal(quote, haystacks) {
+  const q = norm(quote || "");
+  return q.length >= 3 && haystacks.some((h) => norm(h).includes(q));
+}
+
+export function readIfExists(file) {
+  return existsSync(file) ? read(file) : null;
+}

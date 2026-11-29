@@ -1,0 +1,221 @@
+// The end of a judgement: the evidence run for a "needs-evidence" verdict, and the final audit.
+import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { claims, excerpt, norm, quoteIsReal } from "./checks.mjs";
+import { parseDuration } from "./config.mjs";
+import { runAgent } from "./launch.mjs";
+import { auditorPrompt, interpreterPrompt, testerPrompt } from "./prompts.mjs";
+import { pad } from "./state.mjs";
+
+function readJson(file) {
+  try {
+    return JSON.parse(readFileSync(file, "utf8").replace(/^﻿/, ""));
+  } catch {
+    return null;
+  }
+}
+
+// Runs a one-shot agent that answers in a JSON file, with one retry if the file is missing or bad.
+async function ask(spec, cfg, opts, answerPath, valid) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    rmSync(answerPath, { force: true });
+    await runAgent(spec, { ...opts, launcher: cfg.launcher, name: `${opts.name}-a${attempt}`, timeoutMs: parseDuration(cfg.memberTimeout) });
+    const answer = readJson(answerPath);
+    if (answer && valid(answer)) {
+      rmSync(answerPath, { force: true });
+      return answer;
+    }
+  }
+  rmSync(answerPath, { force: true });
+  return null;
+}
+
+function git(repo, args) {
+  return spawnSync("git", ["-C", repo, ...args], { encoding: "utf8" });
+}
+
+// The runner, not an agent, runs the test, so its output cannot be summarised away or invented.
+function runShell(command, cwd, timeoutMs) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const child = spawn(command, { cwd, shell: true, windowsHide: true, env: process.env });
+    let out = "";
+    const keep = (d) => {
+      if (out.length < 2_000_000) out += d;
+    };
+    child.stdout.on("data", keep);
+    child.stderr.on("data", keep);
+    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      resolve({ code, signal, out, seconds: ((Date.now() - started) / 1000).toFixed(1) });
+    });
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      resolve({ code: null, out: `could not start: ${e.message}`, seconds: "0" });
+    });
+  });
+}
+
+// Returns { state: "done", result, bonusRound } or { state: "failed", reason }.
+export async function evidenceRun({ dir, run, cfg, fields, env }) {
+  const erDir = path.join(dir, "evidence-run");
+  mkdirSync(erDir, { recursive: true });
+  const testPath = path.join(erDir, "test.md");
+  const outputPath = path.join(erDir, "output.txt");
+  const commandPath = path.join(erDir, "command.txt");
+  writeFileSync(
+    testPath,
+    [`# Test`, "", fields.test, "", "## What each result means", "", `- If true: ${fields["if-true"]}`, `- If false: ${fields["if-false"]}`, "", "## Size", "", `${fields.size}: ${fields["size-reason"]}`, ""].join("\n"),
+  );
+  const needsBuild = (reason) => ({
+    state: "failed",
+    reason: `the test needs code built (${reason}), and the new Orchestration is not connected to the Committee yet`,
+  });
+  if (fields.size === "needs-build") return needsBuild(fields["size-reason"]);
+
+  const worktree = path.join(tmpdir(), `committee-j${pad(run.judgement)}-test-${randomBytes(3).toString("hex")}`);
+  const added = git(run.repo, ["worktree", "add", "--detach", worktree, "HEAD"]);
+  if (added.status !== 0) return { state: "failed", reason: `could not make a throwaway worktree: ${(added.stderr || "").trim().slice(0, 200)}` };
+  try {
+    let command = null;
+    for (let attempt = 0; attempt < 2 && !command; attempt += 1) {
+      rmSync(commandPath, { force: true });
+      await runAgent(cfg.tester, {
+        launcher: cfg.launcher,
+        name: `j${pad(run.judgement)}-tester-a${attempt}`,
+        title: `Committee j${pad(run.judgement)} tester`,
+        label: `j${pad(run.judgement)}`,
+        cwd: worktree,
+        profile: "tester",
+        addDirs: [erDir],
+        prompt: testerPrompt({ worktree, testPath, commandPath }),
+        timeoutMs: parseDuration(cfg.memberTimeout),
+        env,
+      });
+      if (existsSync(commandPath)) command = readFileSync(commandPath, "utf8").split(/\r?\n/).map((l) => l.trim()).find(Boolean) || null;
+    }
+    rmSync(commandPath, { force: true });
+    if (!command) return { state: "failed", reason: "the tester agent did not name a command" };
+    const reroute = /^needs-build\s*:\s*(.*)$/i.exec(command);
+    if (reroute) {
+      appendFileSync(testPath, `\nThe tester found this needs code built: ${reroute[1]}\n`);
+      return needsBuild(reroute[1]);
+    }
+    const ran = await runShell(command, worktree, parseDuration(cfg.testTimeout));
+    writeFileSync(
+      outputPath,
+      `$ ${command}\n(run from a throwaway worktree of ${run.repo} at ${git(run.repo, ["rev-parse", "--short", "HEAD"]).stdout.trim()}; exit code ${ran.code ?? ran.signal}; ${ran.seconds} s)\n----- output -----\n${ran.out}`,
+    );
+    const output = readFileSync(outputPath, "utf8");
+    const answerPath = path.join(erDir, "interpretation.json");
+    const answer = await ask(
+      cfg.checkers[run.arbiter],
+      cfg,
+      {
+        name: `j${pad(run.judgement)}-interpreter`,
+        title: `Committee j${pad(run.judgement)} interpreter`,
+        label: `j${pad(run.judgement)}`,
+        cwd: erDir,
+        prompt: interpreterPrompt({ testPath, outputPath, answerPath }),
+        env,
+      },
+      answerPath,
+      (a) => ["true", "false", "unclear"].includes(a.result),
+    );
+    let result = "unclear";
+    let reason = "the interpreter gave no answer";
+    let quotes = [];
+    if (answer) {
+      quotes = (answer.quotes || []).filter((q) => quoteIsReal(q, [output]));
+      result = answer.result;
+      reason = answer.reason || "";
+      if (result !== "unclear" && !quotes.length) {
+        result = "unclear";
+        reason = "the interpreter's quotes were not found in the output";
+      }
+    }
+    appendFileSync(
+      testPath,
+      ["", "## Result", "", `Result: ${result}. ${reason}`, "", "Read by a fresh model from the other family than the Arbiter. Lines it relied on, confirmed in output.txt:", "", ...quotes.map((q) => `> ${norm(q)}`), ""].join("\n"),
+    );
+    const last = Math.max(...Object.keys(run.rounds).map(Number));
+    return { state: "done", result, bonusRound: last + 1 };
+  } finally {
+    git(run.repo, ["worktree", "remove", "--force", worktree]);
+    git(run.repo, ["worktree", "prune"]);
+    rmSync(worktree, { recursive: true, force: true });
+  }
+}
+
+async function pool(limit, items, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i]);
+      }
+    }),
+  );
+  return out;
+}
+
+const WORD = { yes: "Supported", partly: "Partly supported", no: "Not supported" };
+
+// One claim at a time, with only the evidence it cites, so nothing gets skimmed. A verdict on a
+// claim counts only when the auditor's quotes are found in that evidence.
+export async function audit({ dir, run, cfg, body, env }) {
+  const list = claims(body);
+  const tmp = path.join(dir, ".audit");
+  mkdirSync(tmp, { recursive: true });
+  const ctx = { repo: run.repo, dir };
+  try {
+    const results = await pool(3, list, async (c) => {
+      if (!c.refs.length) return { n: c.n, word: "Not checked", reason: "the claim cites no evidence" };
+      const parts = c.refs.map((r) => ({ ref: r, ex: excerpt(r, ctx) }));
+      const missing = parts.filter((p) => !p.ex).map((p) => p.ref);
+      const found = parts.filter((p) => p.ex);
+      if (!found.length) return { n: c.n, word: "Not checked", reason: `cited files not found: ${missing.join(", ")}` };
+      const excerptsPath = path.join(tmp, `claim-${c.n}.md`);
+      writeFileSync(excerptsPath, found.map((p) => `## ${p.ex.file} (lines ${p.ex.from}-${p.ex.to})\n\n\`\`\`\n${p.ex.text}\n\`\`\`\n`).join("\n"));
+      const answerPath = path.join(tmp, `audit-${c.n}.json`);
+      const answer = await ask(
+        cfg.auditors[run.arbiter],
+        cfg,
+        {
+          name: `j${pad(run.judgement)}-audit-${c.n}`,
+          title: `Committee j${pad(run.judgement)} audit ${c.n}`,
+          label: `j${pad(run.judgement)}`,
+          cwd: tmp,
+          prompt: auditorPrompt({ claim: c.text, excerptsPath, answerPath }),
+          env,
+        },
+        answerPath,
+        (a) => Object.keys(WORD).includes(a.supported),
+      );
+      if (!answer) return { n: c.n, word: "Not checked", reason: "the auditor gave no answer" };
+      const real = (answer.quotes || []).filter((q) => quoteIsReal(q, found.map((p) => p.ex.raw)));
+      if (!real.length) return { n: c.n, word: "Unconfirmed", reason: "the auditor's quotes were not found in the cited evidence, so its answer does not count" };
+      const extra = missing.length ? ` (cited but not found: ${missing.join(", ")})` : "";
+      return { n: c.n, word: WORD[answer.supported], reason: `${answer.reason || ""}${extra}` };
+    });
+    const counts = {};
+    for (const r of results) counts[r.word] = (counts[r.word] || 0) + 1;
+    const section = [
+      "## Audit",
+      "",
+      "Each claim was checked on its own by a fresh model from the other family than the Arbiter, against only the evidence the claim cites. An answer counts only when the lines it quotes are found in that evidence.",
+      "",
+      ...results.map((r) => `${r.n}. ${r.word}: ${r.reason}`),
+      "",
+    ].join("\n");
+    return { section, counts, results };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
