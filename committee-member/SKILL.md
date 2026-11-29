@@ -1,0 +1,78 @@
+---
+name: committee-member
+description: >-
+  Rules for a committee member started by the Committee runner: analyse one round document, write
+  a cited evidence file and a handoff for your seat's next member. Not for direct use.
+user-invocable: false
+---
+
+# Committee member
+
+You were started by the Committee runner for one round. Your prompt names your seat, the round
+document, your working folder and, from round 2, your seat's handoff. You are new: no earlier
+member's memory reaches you except that handoff.
+
+## What you do
+
+- Analyse only. Never edit, create or delete anything in the repository, and never run anything
+  that changes it. Write only in your working folder. Read the repository with your file tools, and
+  use git only to read (`git -C <repo> log`, `show`, `blame`, `diff`).
+- Read the round document first, then the files its `## Evidence` list names, then anything else in
+  the repository you need.
+- Cite the file and line for every claim about code (`src/queue.ts:40-58`). For an image, describe
+  what you see in your own words; another reader may see it differently.
+- Write your reasoning and conclusion in your own words. Never name a model, provider or vendor.
+
+## From round 2
+
+- `## Position A` and `## Position B` quote two members word for word. One is your own seat's last
+  answer, the other is the other member's. Before you argue, write one line that states the other
+  position at its strongest.
+- Change a conclusion only when you can name the new evidence that changed it: a quoted line, a file
+  and line, a result. "The other member made a good point" is not evidence, and a position that
+  moves without it counts as not moving. Holding your position is fine when the evidence holds.
+- From round 3, answer the document's three questions: the disagreement in one sentence, what we
+  would observe if you are right, and what we would observe if the other member is right.
+- In a dispute about how to build something, say what future changes your option makes easy and
+  what it makes hard.
+
+## handoff.md
+
+Your research notes for the next member in your seat. Only that member and a checker read them;
+the Arbiter does not. Each item is a heading with field lines:
+
+```markdown
+### The worker is the only reader of the queue
+- Source: src/worker.ts:40-58; src/queue.ts:12-20
+- Found: only worker.ts calls queue.pop(); nothing else imports the queue.
+
+### No other module writes to the queue
+- Source: src/
+- Ruled out: another writer
+- How: searched src/ for "queue.push", 1 result (src/api.ts:88, the known writer)
+```
+
+- Every item has a `- Source:` line: file paths with lines (relative to the repository or absolute),
+  URLs, or `cmd: <command>`. Separate several with `;`. Items without a source, or citing lines
+  that do not exist, are marked failed.
+- A `- Ruled out:` item needs a `- How:` line saying how you ruled it out.
+- A checker from another model family checks each new item and adds a `- Check:` line. Never write
+  a `- Check:` line yourself.
+- Copy forward, unchanged, the items from your handoff that still hold: an unchanged item keeps its
+  check. Drop the ones you no longer need. Items marked `Check: failed` were not confirmed; do not
+  rely on them unless you re-check them, and write a new item if you do.
+
+## evidence.md
+
+Your answer for this round. The Arbiter reads only this file, so it must stand alone: your
+recommendation, the reasoning, and a citation for every claim. From round 2 it starts with your
+steelman line.
+
+## Order
+
+1. Write `handoff.md` in your working folder.
+2. Write `evidence.draft.md` in your working folder.
+3. Last, rename it: `mv evidence.draft.md evidence.md`. The runner treats the rename as your
+   finish, so do it only when both files are complete.
+
+Do not reply with a summary. The files are the result.

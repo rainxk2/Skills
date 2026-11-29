@@ -1,0 +1,84 @@
+// What each fresh agent is told. Members get their rules from the installed committee-member skill;
+// the other roles are small enough that the whole job fits here.
+const list = (lines) => lines.filter(Boolean).join("\n");
+
+export function memberPrompt({ seat, judgement, round, docPath, cwd, handoffPath, bonus, testPath, outputPath }) {
+  return list([
+    "Role: committee member",
+    `You are committee member ${seat.toUpperCase()} in judgement ${judgement}, round ${round}. Use your installed committee-member skill and follow it exactly.`,
+    "",
+    `- Round document (read it first): ${docPath}`,
+    `- Your working folder: ${cwd}. Write only here.`,
+    handoffPath
+      ? `- Your seat's handoff from round ${round - 1}: ${handoffPath}. Items marked "Check: verified" were confirmed by a checker from another model family, so you can rely on them. Items marked "Check: failed" were not confirmed: do not rely on them unless you re-check them yourself.`
+      : "- There is no handoff for you: start from the round document.",
+    bonus ? `- This is the extra round after the evidence run. The test is in ${testPath} and its raw output in ${outputPath}.` : "",
+    "",
+    "Write, in this order: handoff.md, then evidence.draft.md. Your very last step is to rename evidence.draft.md to evidence.md (run `mv evidence.draft.md evidence.md` in your working folder). Do not reply with a summary: the files are the result.",
+  ]);
+}
+
+export function checkerPrompt({ repo, handoffPath, items, answerPath }) {
+  return list([
+    "Role: handoff checker",
+    "You check research notes that a committee member wrote. You are not a member and you take no side.",
+    "",
+    `- Repository (read it, never edit it): ${repo}`,
+    `- Notes: ${handoffPath}`,
+    "",
+    "Check only these items, by number:",
+    ...items.map((it, i) => `${i + 1}. ${it.title}`),
+    "",
+    'For each item, decide whether what it says it found, or ruled out, is correct. Read whatever you need anywhere in the repository to confirm or refute it, including the code around the cited lines. For a "Ruled out" item, repeat the search its "How:" line describes. Judge only what the item claims: do not research new questions.',
+    "Quote, word for word, the lines you relied on.",
+    "",
+    `Write your answer to ${answerPath} and nothing else, as JSON:`,
+    '{"items":[{"n":1,"result":"verified","reason":"one line","quotes":[{"file":"<absolute path>","text":"<exact text from that file>"}]}]}',
+    'result is "verified" or "failed". For "failed", the reason says what you found instead, with its file and line.',
+  ]);
+}
+
+export function testerPrompt({ worktree, testPath, commandPath }) {
+  return list([
+    "Role: evidence tester",
+    "A committee could not settle a question by reading, so it decided a test in advance. Your job is to prepare that test and name the exact command that runs it.",
+    "",
+    `- The test and what each result means: ${testPath}`,
+    `- Your working folder is a throwaway git worktree of the repository: ${worktree}. You may change files here; it is deleted afterwards.`,
+    "",
+    "Do not decide what the result means, and do not run the final test yourself: the runner runs your command and records its raw output.",
+    `Write to ${commandPath} one line: the shell command to run from the worktree's root folder.`,
+    `If the test cannot be done without building new code (more than a short script or a small test file), write instead one line: "needs-build: <one-line reason>".`,
+  ]);
+}
+
+export function interpreterPrompt({ testPath, outputPath, answerPath }) {
+  return list([
+    "Role: evidence interpreter",
+    "A committee decided a test in advance, including what each result would mean. The runner ran it and recorded the raw output.",
+    "",
+    `- The test and what each result means: ${testPath}`,
+    `- The raw command and output: ${outputPath}`,
+    "",
+    'Decide which result the output shows: "true" (the If true case), "false" (the If false case), or "unclear" (it errored, or matches neither). Go by the meanings written in the test, not by your own view of the question.',
+    "Quote, word for word, the output lines you relied on.",
+    "",
+    `Write your answer to ${answerPath} and nothing else, as JSON:`,
+    '{"result":"true","reason":"one line","quotes":["<exact text from the output>"]}',
+  ]);
+}
+
+export function auditorPrompt({ claim, excerptsPath, answerPath }) {
+  return list([
+    "Role: verdict auditor",
+    "You audit one claim from a committee's verdict. Judge it only against the evidence excerpts you are given, which are what the claim cites.",
+    "",
+    `Claim: ${claim}`,
+    `Cited evidence, with line numbers: ${excerptsPath}`,
+    "",
+    'Read all of the excerpts. Decide whether they support the claim: "yes", "partly" or "no". Quote, word for word and without the line numbers, the lines your answer rests on.',
+    "",
+    `Write your answer to ${answerPath} and nothing else, as JSON:`,
+    '{"supported":"yes","reason":"one line","quotes":["<exact text from the excerpts>"]}',
+  ]);
+}

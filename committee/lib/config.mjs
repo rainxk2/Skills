@@ -1,0 +1,106 @@
+// Reads and checks ~/.committee/config.json. Only the runner reads it: the Arbiter never opens it,
+// so it never learns which model sits in which seat.
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+
+export const FAMILIES = ["claude", "codex"];
+export const LAUNCHERS = ["cli", "paseo"];
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+export function expandHome(p) {
+  if (typeof p !== "string") return p;
+  return p === "~" || p.startsWith("~/") || p.startsWith("~\\") ? path.join(homedir(), p.slice(1)) : p;
+}
+
+export function committeeHome(env = process.env) {
+  return path.resolve(expandHome(env.COMMITTEE_HOME || path.join(homedir(), ".committee")));
+}
+
+export function configPath(env = process.env) {
+  return env.COMMITTEE_CONFIG ? path.resolve(expandHome(env.COMMITTEE_CONFIG)) : path.join(committeeHome(env), "config.json");
+}
+
+export function parseDuration(text, fallbackMs) {
+  if (text === undefined || text === null || text === "") return fallbackMs;
+  const m = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/.exec(String(text).trim());
+  if (!m) throw new Error(`bad duration "${text}": use a number with ms, s, m or h, like 45m`);
+  return Math.round(Number(m[1]) * { ms: 1, s: 1000, m: 60000, h: 3600000 }[m[2]]);
+}
+
+function checkAgent(spec, where, errors) {
+  if (!spec || typeof spec !== "object") return errors.push(`${where} is missing`);
+  if (!FAMILIES.includes(spec.family)) errors.push(`${where}.family must be "claude" or "codex"`);
+  if (typeof spec.model !== "string" || !/^[A-Za-z0-9._:/[\]-]+$/.test(spec.model)) errors.push(`${where}.model must be a model name such as "opus" or "gpt-6.2-astra"`);
+  if (spec.effort !== undefined && !EFFORTS.includes(spec.effort)) errors.push(`${where}.effort must be one of ${EFFORTS.join(", ")}`);
+  if (spec.fast !== undefined && typeof spec.fast !== "boolean") errors.push(`${where}.fast must be true or false`);
+  if (spec.auth !== undefined && !["subscription", "api"].includes(spec.auth)) errors.push(`${where}.auth must be "subscription" or "api"`);
+  if (spec.home !== undefined && typeof spec.home !== "string") errors.push(`${where}.home must be a folder path`);
+  if (spec.env !== undefined && (typeof spec.env !== "object" || Array.isArray(spec.env))) errors.push(`${where}.env must be an object of NAME: value`);
+  if (spec.args !== undefined && !(Array.isArray(spec.args) && spec.args.every((a) => typeof a === "string"))) errors.push(`${where}.args must be a list of strings`);
+}
+
+// Returns { ok: true, config } or { ok: false, errors: [...] }. Defaults are filled in.
+export function loadConfig(env = process.env) {
+  const file = configPath(env);
+  if (!existsSync(file)) return { ok: false, file, errors: [`no config at ${file}: run install.mjs, or copy config.example.json there`] };
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(file, "utf8"));
+  } catch (e) {
+    return { ok: false, file, errors: [`${file} is not valid JSON: ${e.message}`] };
+  }
+  const config = {
+    launcher: "cli",
+    maxRounds: 5,
+    assumeGrowth: true,
+    memberTimeout: "45m",
+    testTimeout: "10m",
+    judgementsDir: null,
+    ...raw,
+  };
+  const errors = [];
+  if (!LAUNCHERS.includes(config.launcher)) errors.push(`launcher must be one of ${LAUNCHERS.join(", ")}`);
+  if (!Number.isInteger(config.maxRounds) || config.maxRounds < 3 || config.maxRounds > 10) errors.push("maxRounds must be a whole number from 3 to 10");
+  if (typeof config.assumeGrowth !== "boolean") errors.push("assumeGrowth must be true or false");
+  for (const key of ["memberTimeout", "testTimeout"]) {
+    try {
+      parseDuration(config[key]);
+    } catch (e) {
+      errors.push(`${key}: ${e.message}`);
+    }
+  }
+  for (const seat of ["c1", "c2"]) checkAgent(config.seats && config.seats[seat], `seats.${seat}`, errors);
+  for (const family of FAMILIES) {
+    checkAgent(config.checkers && config.checkers[family], `checkers.${family}`, errors);
+    checkAgent(config.auditors && config.auditors[family], `auditors.${family}`, errors);
+  }
+  checkAgent(config.tester, "tester", errors);
+  for (const family of FAMILIES) {
+    for (const group of ["checkers", "auditors"]) {
+      const spec = config[group] && config[group][family];
+      if (spec && spec.family === family) errors.push(`${group}.${family} must be a ${otherFamily(family)} model: it checks ${family} work, so it comes from the other family`);
+    }
+  }
+  return errors.length ? { ok: false, file, errors } : { ok: true, file, config };
+}
+
+// Changes to who sits where, mid-judgement, would make two rounds incomparable. The runner stores
+// this fingerprint (not the models) in run.json and refuses a round when it moves.
+export function seatFingerprint(config) {
+  const pick = (s) => s && { family: s.family, model: s.model, effort: s.effort || null, fast: Boolean(s.fast), home: s.home || null, auth: s.auth || "subscription" };
+  const text = JSON.stringify({ c1: pick(config.seats.c1), c2: pick(config.seats.c2), launcher: config.launcher });
+  return createHash("sha256").update(text).digest("hex").slice(0, 16);
+}
+
+export function judgementsRoot(config, env = process.env) {
+  if (config.judgementsDir) return path.resolve(expandHome(config.judgementsDir));
+  if (env.COMMITTEE_JUDGEMENTS) return path.resolve(expandHome(env.COMMITTEE_JUDGEMENTS));
+  const docs = path.join(homedir(), "Documents");
+  return existsSync(docs) ? path.join(docs, "Committee") : path.join(homedir(), ".local", "share", "committee");
+}
+
+// The checker for a seat comes from the other family: a Claude seat is checked by the model in
+// checkers.claude (a Codex model), and so on.
+export const otherFamily = (family) => (family === "claude" ? "codex" : "claude");

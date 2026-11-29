@@ -1,0 +1,21 @@
+{
+  "launcher": "cli",
+  "maxRounds": 5,
+  "assumeGrowth": true,
+  "memberTimeout": "45m",
+  "testTimeout": "10m",
+  "judgementsDir": null,
+  "seats": {
+    "c1": { "family": "claude", "model": "opus", "effort": "high", "fast": false, "auth": "subscription" },
+    "c2": { "family": "codex", "model": "gpt-6.2-astra", "effort": "high", "fast": true, "auth": "subscription" }
+  },
+  "checkers": {
+    "claude": { "family": "codex", "model": "gpt-6-luna", "effort": "medium", "auth": "api", "home": "~/.codex-api" },
+    "codex": { "family": "claude", "model": "haiku", "effort": "medium", "auth": "subscription" }
+  },
+  "auditors": {
+    "claude": { "family": "codex", "model": "gpt-6.2-sol", "effort": "high", "auth": "subscription" },
+    "codex": { "family": "claude", "model": "opus", "effort": "high", "auth": "subscription" }
+  },
+  "tester": { "family": "codex", "model": "gpt-6.2-astra", "effort": "medium", "auth": "subscription" }
+}
