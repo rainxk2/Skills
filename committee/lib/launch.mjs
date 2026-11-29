@@ -80,7 +80,8 @@ function rulePath(dir) {
 // Permission profiles. "analyst" reads anything and writes only its own working folder; "tester"
 // works inside a throwaway git worktree and may run commands there; "researcher" (research-mode
 // members) runs unattended with a shell, the web and its skills, and may install software;
-// "writer" reads and writes its drafts only, with its skills.
+// "writer" reads and writes its drafts only, with its skills; "lead" (the Loop's Orchestration lead)
+// runs the orchestration runner unattended.
 function cliArgs(spec, { profile, cwd, addDirs }) {
   if (spec.family === "claude") {
     const args = ["-p", "--model", spec.model, "--no-session-persistence"];
@@ -94,6 +95,9 @@ function cliArgs(spec, { profile, cwd, addDirs }) {
       // The report writer reads the judgement and writes only its drafts; Skill lets it use the
       // humanizer skill when one is set.
       args.push("--permission-mode", "dontAsk", "--allowedTools", "Read", "Grep", "Glob", "Skill", "Edit(./**)", `Edit(/${rulePath(cwd)}/**)`);
+    } else if (profile === "lead") {
+      // The Loop's Orchestration lead runs the orchestration runner (git, gh, node) unattended.
+      args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash", "PowerShell");
     } else if (profile === "researcher") {
       // Skill lets it use the ego-browser skill; nobody is there to answer a permission prompt.
       args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash", "PowerShell", "WebFetch", "WebSearch", "Skill");
@@ -109,7 +113,8 @@ function cliArgs(spec, { profile, cwd, addDirs }) {
   }
   // A researcher needs the network and may install software system-wide, which the
   // workspace-write sandbox blocks.
-  const sandbox = profile === "researcher" ? "danger-full-access" : "workspace-write";
+  // The Loop's lead runs the orchestration runner, which pushes branches and opens PRs.
+  const sandbox = profile === "researcher" || profile === "lead" ? "danger-full-access" : "workspace-write";
   const args = ["exec", "--skip-git-repo-check", "-m", spec.model, "-s", sandbox, "-C", cwd];
   if (spec.effort) args.push("-c", `model_reasoning_effort=${spec.effort}`);
   if (profile === "web-checker") args.push("-c", "sandbox_workspace_write.network_access=true");

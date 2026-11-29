@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Installs the committee and orchestration skills for Claude and Codex, and seeds the config.
+// Installs the committee, orchestration and arbiter-loop skills for Claude and Codex, and seeds the
+// config.
 //
 //   node install.mjs                 copy the skills, create ~/.committee/config.json if missing
 //   node install.mjs --check         change nothing; report what is installed and what is missing
 //   node install.mjs --replace-old   also replace older versions (committee without committee.mjs,
-//                                    orchestration without orchestrate.mjs)
+//                                    orchestration without orchestrate.mjs, arbiter-loop without loop.mjs)
 //
 // The skill goes to ~/.claude/skills and ~/.codex/skills, plus CLAUDE_CONFIG_DIR and CODEX_HOME. Only
 // the Arbiter needs it installed: members, checkers and auditors are told by the runner which files to
@@ -21,8 +22,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // Orchestration imports the committee's launcher, so the two are always installed side by side.
 const sources = { committee: here };
 if (existsSync(path.join(here, "..", "orchestration", "orchestrate.mjs"))) sources.orchestration = path.join(here, "..", "orchestration");
-const marker = { committee: "committee.mjs", orchestration: "orchestrate.mjs" };
+// The Arbiter Loop drives both, so it comes along when Orchestration does.
+if (sources.orchestration && existsSync(path.join(here, "..", "arbiter-loop", "loop.mjs"))) sources["arbiter-loop"] = path.join(here, "..", "arbiter-loop");
+const marker = { committee: "committee.mjs", orchestration: "orchestrate.mjs", "arbiter-loop": "loop.mjs" };
 const { loadOrchestration } = sources.orchestration ? await import(pathToFileURL(path.join(sources.orchestration, "lib", "config.mjs")).href) : {};
+const { loadLoop } = sources["arbiter-loop"] ? await import(pathToFileURL(path.join(sources["arbiter-loop"], "loop.mjs")).href) : {};
 const check = process.argv.includes("--check");
 const replaceOld = process.argv.includes("--replace-old");
 const say = (line) => process.stdout.write(`${line}\n`);
@@ -71,18 +75,20 @@ if (!existsSync(cfg)) {
   }
 }
 
-// An older config has no orchestration section: add the example's, leaving everything else as it is.
-if (sources.orchestration && existsSync(cfg)) {
+// An older config has no orchestration or loop section: add the example's, leaving everything else
+// as it is.
+for (const key of ["orchestration", "loop"]) {
+  if (!sources[key === "loop" ? "arbiter-loop" : key] || !existsSync(cfg)) continue;
   try {
     const raw = JSON.parse(readFileSync(cfg, "utf8").replace(/^\uFEFF/, ""));
-    if (!raw.orchestration) {
+    if (!raw[key]) {
       if (check) {
-        say(`missing the orchestration section in ${cfg}: run install.mjs to add it`);
+        say(`missing the ${key} section in ${cfg}: run install.mjs to add it`);
         problems += 1;
       } else {
-        raw.orchestration = JSON.parse(readFileSync(path.join(here, "config.example.json"), "utf8")).orchestration;
+        raw[key] = JSON.parse(readFileSync(path.join(here, "config.example.json"), "utf8"))[key];
         writeFileSync(cfg, JSON.stringify(raw, null, 2) + "\n");
-        say(`added the orchestration section to ${cfg}: check its models and limits before the first run.`);
+        say(`added the ${key} section to ${cfg}: check its models and limits before the first run.`);
       }
     }
   } catch {
@@ -133,6 +139,14 @@ if (!loaded.ok) {
       say("orchestration settings have problems:");
       for (const e of orch.errors) say(`  - ${e}`);
       problems += 1;
+    }
+    if (orch.ok && loadLoop) {
+      const lp = loadLoop();
+      if (!lp.ok) {
+        say("loop settings have problems:");
+        for (const e of lp.errors) say(`  - ${e}`);
+        problems += 1;
+      }
     }
     const ghBin = process.env.ORCHESTRATION_GH_BIN || "gh";
     const r = spawnSync(ghBin, ["--version"], { encoding: "utf8", shell: process.platform === "win32", windowsHide: true });
