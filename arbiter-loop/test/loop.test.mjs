@@ -96,7 +96,7 @@ function judge(s, dir, verdict) {
   assert.equal(fin.ok, true, fin.lines.join("\n"));
 }
 
-test("a Loop: agreed items are built, held and waiting ones go to the user, a question opens one more judgement", () => {
+test("a Loop: the whole verdict goes to the Orchestrator, a question opens one more judgement", () => {
   const s = sandbox();
   s.scenario({ askAfter: [1] });
   const made = s.loop("new", "--repo", s.repo, "--arbiter", "claude", "--title", "queue");
@@ -117,12 +117,10 @@ test("a Loop: agreed items are built, held and waiting ones go to the user, a qu
   assert.equal(orchestrators.length, 1);
   assert.equal(orchestrators[0].family, "claude", "the Orchestrator runs on the orchestration.orchestrator model");
   assert.ok(orchestrators[0].args.includes("Bash"), "the Orchestrator may run the orchestration runner");
-  assert.match(orchestrators[0].request, /^1\. Keep the queue in memory$/m);
-  assert.doesNotMatch(orchestrators[0].request, /size cap/, "an item the audit held is not built");
-  assert.match(orchestrators[0].request, /Do not build plan item 2, 3/);
-  const waiting = read(loopDir, "waiting.md");
-  assert.match(waiting, /Item 3: Choose the retry limit/);
-  assert.match(waiting, /Item 2: Add a size cap Held by the audit: claim 2 not supported/);
+    assert.match(orchestrators[0].request, /whole verdict is copied/);
+  assert.doesNotMatch(orchestrators[0].request, /Do not build/, "nothing is filtered out");
+  assert.match(read(orchestrators[0].runDir, "verdict.md"), /Add a size cap/, "the whole verdict, held items too");
+  assert.ok(!existsSync(path.join(loopDir, "waiting.md")));
   assert.match(n1.next, /ask the user nothing/);
   assert.match(n1.lines.join("\n"), /Judgement 2 of 3/);
 
@@ -132,8 +130,7 @@ test("a Loop: agreed items are built, held and waiting ones go to the user, a qu
   assert.match(n2.ended, /finished \(shipped\) with no question/);
   const state = JSON.parse(read(loopDir, "loop.json"));
   assert.equal(state.steps.length, 2);
-  assert.deepEqual(state.steps[0].build, [1]);
-  assert.deepEqual(state.steps[0].waiting, [2, 3]);
+  assert.deepEqual(state.steps[0].items, [1, 2, 3]);
   assert.equal(state.steps[1].outcome, "shipped");
   assert.match(s.loop("next", "--dir", loopDir).lines[0], /already ended/);
 });
@@ -145,7 +142,7 @@ test("the judgement cap: a question past it goes to the user", () => {
   judge(s, made.judgement, converged);
   const n = s.loop("next", "--dir", made.dir);
   assert.match(n.ended, /had used its 1 judgements/);
-  assert.match(read(made.dir, "waiting.md"), /Should the cap be per queue or global\?/);
+  assert.match(n.ended, /waits for the user: .*question\.md/);
 });
 
 test("nothing to build or a failed judgement ends the Loop; a crashed Orchestrator is started again", () => {

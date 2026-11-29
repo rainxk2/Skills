@@ -41,10 +41,10 @@ the committee skill says, from section 2 to `finish`.
 
 ## 2. The plan decides what gets built
 
-Your verdict's `## Plan` (committee skill, section 6) is what the Loop hands on. Only items marked
-`agreed:` whose claims all pass the audit are built. Items marked `waiting:`, and agreed items the
-audit holds, go to the user instead. Mark an item `waiting:` when it depends on the user's choice,
-and also when an agreed item would be undone by the answer to a waiting one.
+Your verdict's `## Plan` (committee skill, section 6) is what the Loop hands on.
+The Orchestrator gets the whole verdict, unfiltered: every item (agreed or waiting), the claims and
+the audit with each rating, plus read access to the judgement folder. It weighs the ratings and
+decides how to build. Mark an item `waiting:` when it depends on the user's choice, so it knows.
 
 ## 3. Hand on, and repeat only on a question
 
@@ -72,7 +72,7 @@ node <skill>/loop.mjs next --dir <loop folder>
 ## 4. The end
 
 Tell the user how the Loop ended, in a few lines: each judgement's result, every PR from the
-Orchestration outcome files, and what waits for them in `waiting.md` in the Loop folder.
+Orchestration outcome files, and any question that waits for them.
 
 ## When something fails
 
