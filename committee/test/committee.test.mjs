@@ -36,6 +36,7 @@ function sandbox(configChanges = {}) {
     HOME: home,
     USERPROFILE: home,
     COMMITTEE_HOME: path.join(home, ".committee"),
+    COMMITTEE_RESTART_PAUSE_MS: "0",
     COMMITTEE_JUDGEMENTS: path.join(root, "judgements"),
     COMMITTEE_CLAUDE_BIN: path.join(bin, "claude"),
     COMMITTEE_CODEX_BIN: path.join(bin, "codex"),
@@ -259,14 +260,13 @@ test("stop during a round kills the members and restarts none", async () => {
   assert.match(s.run("round", "--dir", dir, "--round", "1").lines[0], /it was stopped/);
 });
 
-test("a member that never writes its evidence is restarted, then the round fails", () => {
+test("a member that stops without its evidence is restarted every time until it writes it", () => {
   const s = sandbox();
-  s.scenario({ noEvidence: ["c2-r1"] });
+  s.scenario({ noEvidenceTimes: { "c2-r1": 5 } });
   const dir = start(s);
   const r = s.run("round", "--dir", dir, "--round", "1");
-  assert.equal(r.ok, false);
-  assert.match(r.lines.join("\n"), /C2 stopped without writing evidence.md after 3 restarts/);
-  assert.equal(s.calls().filter((c) => c.role === "committee member" && c.family === "codex").length, 4);
+  assert.equal(r.ok, true, r.lines.join("\n"));
+  assert.equal(s.calls().filter((c) => c.role === "committee member" && c.family === "codex").length, 6);
 });
 
 test("checker and auditor quotes that are not in the files do not count", () => {

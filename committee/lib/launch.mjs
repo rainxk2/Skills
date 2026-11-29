@@ -3,7 +3,7 @@
 //   paseo  runs the agent as a Paseo agent through the `paseo` CLI
 // Every agent is new: nothing is resumed, so no agent carries memory from one round to the next.
 import { spawn, spawnSync } from "node:child_process";
-import { createWriteStream, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expandHome } from "./config.mjs";
@@ -127,7 +127,7 @@ function cliArgs(spec, { profile, cwd, addDirs }) {
   return [...args, ...(spec.args || []), "-"];
 }
 
-function startProcess(cmd, args, { cwd, env, stdin, logFile }) {
+function startProcess(cmd, args, { cwd, env, stdin, logFile, onStart }) {
   const r = resolveCommand(cmd, args);
   const child = spawn(r.file, r.args, {
     cwd,
@@ -144,6 +144,7 @@ function startProcess(cmd, args, { cwd, env, stdin, logFile }) {
   child.stdin.end(stdin || "");
   live.add(child);
   if (tracker && child.pid) tracker(child.pid);
+  if (onStart && child.pid) onStart(child.pid);
   return { child, log };
 }
 
@@ -172,7 +173,7 @@ function waitExit(child, log, timeoutMs) {
 
 function runCli(spec, opts) {
   const args = cliArgs(spec, opts);
-  const { child, log } = startProcess(binary(spec.family, opts.env), args, { cwd: opts.cwd, env: agentEnv(spec, opts.env), stdin: opts.prompt, logFile: opts.logFile });
+  const { child, log } = startProcess(binary(spec.family, opts.env), args, { cwd: opts.cwd, env: agentEnv(spec, opts.env), stdin: opts.prompt, logFile: opts.logFile, onStart: opts.onStart });
   return waitExit(child, log, opts.timeoutMs);
 }
 
@@ -187,7 +188,7 @@ async function runPaseo(spec, opts) {
   if (spec.paseoMode) args.push("--mode", spec.paseoMode);
   if (opts.timeoutMs != null) args.push("--wait-timeout", `${Math.ceil(opts.timeoutMs / 1000)}s`);
   args.push(`Read ${promptFile} and do exactly what it says.`);
-  const { child, log } = startProcess(binary("paseo", opts.env), args, { cwd: opts.cwd, env: agentEnv(spec, opts.env), logFile: opts.logFile });
+  const { child, log } = startProcess(binary("paseo", opts.env), args, { cwd: opts.cwd, env: agentEnv(spec, opts.env), logFile: opts.logFile, onStart: opts.onStart });
   let out = "";
   child.stdout.on("data", (d) => (out += d));
   const ended = await waitExit(child, log, opts.timeoutMs == null ? null : opts.timeoutMs + 60000);
@@ -201,18 +202,120 @@ async function runPaseo(spec, opts) {
   return /"status"\s*:\s*"timeout"/.test(out) ? { status: "timeout" } : ended;
 }
 
-// opts: { launcher, name, title, label, cwd, prompt, profile, addDirs, timeoutMs, env }
+// ---- the agent registry ------------------------------------------------------------------------
+//
+// Each runner keeps a registry folder of the agents running now, one <name>.json each, so the one
+// in charge (the Arbiter, or the Orchestration lead) can read whether an agent is hung and restart
+// it. Nothing decides that by a clock: the reader judges from the log and the files.
+
+let defaults = {};
+const RESTART_PAUSE_MS = Number(process.env.COMMITTEE_RESTART_PAUSE_MS ?? 5000);
+
+// Sets the registry folder and the stop check every later runAgent call in this process uses,
+// unless its opts give their own.
+export function useRegistry(registry, isStopped) {
+  defaults = { registry, isStopped };
+}
+
+export function registerAgent(registry, entry) {
+  if (!registry) return;
+  mkdirSync(registry, { recursive: true });
+  writeFileSync(path.join(registry, `${entry.name}.json`), JSON.stringify({ ...entry, started: new Date().toISOString() }, null, 2) + "\n");
+}
+
+export function unregisterAgent(registry, name) {
+  if (registry) rmSync(path.join(registry, `${name}.json`), { force: true });
+}
+
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
+// The agents running now: name, title, model, pid, log, started, plus logBytes and idleMinutes
+// (minutes since the log last changed) and the log's last lines.
+export function listAgents(registry) {
+  if (!registry || !existsSync(registry)) return [];
+  const out = [];
+  for (const file of readdirSync(registry).filter((f) => f.endsWith(".json"))) {
+    let a;
+    try {
+      a = JSON.parse(readFileSync(path.join(registry, file), "utf8"));
+    } catch {
+      continue;
+    }
+    if (!a.pid || !pidAlive(a.pid)) {
+      rmSync(path.join(registry, file), { force: true });
+      continue;
+    }
+    const st = a.log && existsSync(a.log) ? statSync(a.log) : null;
+    const tail = st ? readFileSync(a.log, "utf8").slice(-2000).split(/\r?\n/).filter(Boolean).slice(-5) : [];
+    out.push({ ...a, logBytes: st ? st.size : 0, idleMinutes: Math.floor((Date.now() - (st ? st.mtimeMs : Date.parse(a.started))) / 60000), tail });
+  }
+  return out.sort((x, y) => x.name.localeCompare(y.name));
+}
+
+// Kills one running agent. Its runner sees an agent that ended without finishing and starts it again.
+export function restartAgent(registry, name) {
+  const a = listAgents(registry).find((x) => x.name === name);
+  if (!a) return false;
+  // The mark tells a runner that cannot read it from the exit code (a test command) to run it again.
+  writeFileSync(path.join(registry, `${name}.restarted`), "");
+  killTree(a.pid);
+  return true;
+}
+
+// True once, after restartAgent killed this agent.
+export function takeRestartMark(registry, name) {
+  const mark = registry && path.join(registry, `${name}.restarted`);
+  if (!mark || !existsSync(mark)) return false;
+  rmSync(mark, { force: true });
+  return true;
+}
+
+export function agentLines(agents) {
+  if (!agents.length) return ["No agent is running."];
+  return agents.flatMap((a) => [
+    `- ${a.name} (${a.model || "?"}): running since ${a.started}; log ${a.logBytes} bytes, last changed ${a.idleMinutes} min ago. Log: ${a.log}`,
+    ...a.tail.map((l) => `    | ${l.slice(0, 200)}`),
+  ]);
+}
+
+// opts: { launcher, name, title, label, cwd, prompt, profile, addDirs, timeoutMs, env, registry, isStopped }
 // Returns { status: "exited" | "timeout" | "error", code?, detail?, logFile }.
-export async function runAgent(spec, opts) {
+//
+// An agent that crashes (exits with an error code, or is killed by `restart`) is started again,
+// every time, until it exits cleanly or isStopped() says the run was stopped. A command that cannot
+// start at all ("command not found") is a setup problem and is returned, not restarted.
+export async function runAgent(spec, given) {
+  const opts = { ...defaults, ...given };
+  for (let n = 0; ; n += 1) {
+    // A short pause before a restart, so an agent that fails at once does not spin.
+    if (n) await new Promise((r) => setTimeout(r, RESTART_PAUSE_MS));
+    const name = n ? `${opts.name}-restart${n}` : opts.name;
+    const res = await runOnce(spec, { ...opts, name });
+    const crashed = takeRestartMark(opts.registry, name) || (res.status === "exited" && res.code !== 0);
+    if (!crashed || (opts.isStopped && opts.isStopped())) return { ...res, restarts: n };
+  }
+}
+
+async function runOnce(spec, opts) {
   const env = opts.env || process.env;
   const logDir = opts.logDir || path.join(tmpdir(), "committee-logs");
   mkdirSync(logDir, { recursive: true });
   const logFile = path.join(logDir, `${opts.name}.log`);
-  const full = { addDirs: [], profile: "analyst", ...opts, env, logDir, logFile };
+  const onStart = (pid) => registerAgent(opts.registry, { name: opts.name, title: opts.title, model: spec.model, pid, log: logFile });
+  const full = { addDirs: [], profile: "analyst", ...opts, env, logDir, logFile, onStart };
   try {
     const result = opts.launcher === "paseo" ? await runPaseo(spec, full) : await runCli(spec, full);
     return { ...result, logFile };
   } catch (e) {
     return { status: "error", detail: e.message, logFile };
+  } finally {
+    unregisterAgent(opts.registry, opts.name);
   }
 }

@@ -81,9 +81,9 @@ Then run the round:
 node <skill>/committee.mjs round --dir <judgement folder> --round 1
 ```
 
-It returns when both members have finished and their notes are checked. It can take a long time;
-let it run. It tells you how many handoff notes failed their check. You need nothing else from the
-handoffs.
+It returns when both members have finished and their notes are checked. It can take a long time,
+and there is no time limit, so watch it (see "Watching the agents" below). It tells you how many
+handoff notes failed their check. You need nothing else from the handoffs.
 
 ## 3. Read and find the real conflicts
 
@@ -375,12 +375,33 @@ still never research or run anything yourself, apart from the plotting script in
    anything the Tested environment says was installed system-wide, any claim the audit did not
    mark "Supported", and any problem the runner listed (for example a missing PDF).
 
+## Watching the agents
+
+Nothing has a time limit, and a crash never ends a judgement: the runner starts a crashed agent
+again, every time. Whether an agent is hung is yours to judge.
+
+- Run `round` and `finish` in the background (in Claude Code, with `run_in_background`; elsewhere,
+  as a separate process whose answer you read when it ends), so you can keep watching.
+- The Watcher (a cheap agent the runner starts) reads every running agent's log every 5 minutes
+  and writes what it thinks of each (working or stuck, and why) to `watch.md` in the judgement
+  folder.
+- Every 15 minutes while a command runs, run `node <skill>/committee.mjs agents --dir <folder>`. It
+  shows `watch.md` and lists each running agent with its log, how long ago the log last changed and
+  its last lines.
+- If the Watcher's last check is more than 15 minutes old, it has hung or crashed: run
+  `node <skill>/committee.mjs restart --dir <folder> --agent watcher`.
+- You decide whether an agent is hung, using the Watcher's report and the log: its log has stopped
+  changing for a long time and its last lines show no work still going on (a long command, a
+  download, an experiment). Then run `node <skill>/committee.mjs restart --dir <folder> --agent <name>`.
+  The runner starts it again.
+- Never stop a judgement, or write `failed-procedural`, because an agent crashed or hung.
+
 ## When something fails
 
-- A member that stops without writing its evidence is restarted up to 3 times. A member that runs
-  out of time is not; `round` tells you how to rerun with more time, and finished members are kept.
-- When a round cannot complete, or the runner says the judgement cannot continue, write a
-  `failed-procedural` verdict with a `reason:` and run `finish`.
+- When `round` says a command could not start (a CLI is missing), tell the user what to fix and run
+  the same round again once they have. Finished members are kept.
+- When the runner says the judgement cannot continue (for example the Position quotes failed their
+  check too many times), write a `failed-procedural` verdict with a `reason:` and run `finish`.
 - If the user wants to stop, run `node <skill>/committee.mjs stop --dir <folder>`, then write a
   `stopped` verdict and run `finish`.
 - `status --dir <folder>` shows where a judgement stands.

@@ -55,6 +55,7 @@ function sandbox(loopChanges = {}, orchChanges = {}) {
     FAKE_ORIGIN: origin,
     FAKE_REPO: repo,
     OPENAI_API_KEY: "sk-test",
+    COMMITTEE_RESTART_PAUSE_MS: "0",
   };
   delete env.CLAUDE_CONFIG_DIR;
   delete env.CODEX_HOME;
@@ -146,7 +147,7 @@ test("the judgement cap: a question past it goes to the user", () => {
   assert.match(read(made.dir, "waiting.md"), /Should the cap be per queue or global\?/);
 });
 
-test("nothing to build, a failed judgement and a lead that stops early all end the Loop", () => {
+test("nothing to build or a failed judgement ends the Loop; a crashed Orchestrator is started again", () => {
   const s = sandbox();
   const a = s.loop("new", "--repo", s.repo, "--arbiter", "codex", "--title", "a");
   judge(s, a.judgement, "---\nstatus: converged\nrounds: 1 of 5\ndecided-by: agreement. Nothing to change.\n---\n\n## Plan\n\nNothing to build.\n\n## Claims\n\n1. Only the worker reads the queue (src/worker.js:1-2).\n");
@@ -161,7 +162,9 @@ test("nothing to build, a failed judgement and a lead that stops early all end t
   s.scenario({ leadCrashes: [1] });
   const c = s.loop("new", "--repo", s.repo, "--arbiter", "claude", "--title", "c");
   judge(s, c.judgement, converged);
-  assert.match(s.loop("next", "--dir", c.dir).ended, /stopped before the run finished/);
+  const after = s.loop("next", "--dir", c.dir);
+  assert.match(after.ended, /finished \(shipped\)/, "the restarted Orchestrator finished the run");
+  assert.equal(s.calls().filter((x) => x.role === "orchestration lead" && x.runDir === JSON.parse(read(c.dir, "loop.json")).steps[0].run).length, 2);
 });
 
 test("research mode cannot join a Loop, and the Loop needs an Orchestrator", () => {

@@ -6,10 +6,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { claims, excerpt, norm, quoteIsReal } from "./checks.mjs";
-import { parseDuration } from "./config.mjs";
-import { runAgent } from "./launch.mjs";
+import { registerAgent, runAgent, takeRestartMark, unregisterAgent } from "./launch.mjs";
 import { auditorPrompt, interpreterPrompt, testerPrompt } from "./prompts.mjs";
-import { pad } from "./state.mjs";
+import { loadRun, pad } from "./state.mjs";
 
 function readJson(file) {
   try {
@@ -19,13 +18,12 @@ function readJson(file) {
   }
 }
 
-// Runs a one-shot agent that answers in a JSON file, with one retry if the file is missing or bad.
+// Runs a one-shot agent that answers in a JSON file, with one retry if it finishes without a good
+// file. A crash is not a try: runAgent starts a crashed agent again. There is no time limit.
 async function ask(spec, cfg, opts, answerPath, valid) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     rmSync(answerPath, { force: true });
-    // opts.timeoutMs null = no limit (research mode); left out, the configured member limit.
-    const timeoutMs = opts.timeoutMs !== undefined ? opts.timeoutMs : parseDuration(cfg.memberTimeout);
-    await runAgent(spec, { ...opts, launcher: cfg.launcher, name: `${opts.name}-a${attempt}`, timeoutMs });
+    await runAgent(spec, { ...opts, launcher: cfg.launcher, name: `${opts.name}-a${attempt}`, timeoutMs: null });
     const answer = readJson(answerPath);
     if (answer && valid(answer)) {
       rmSync(answerPath, { force: true });
@@ -41,23 +39,37 @@ function git(repo, args) {
 }
 
 // The runner, not an agent, runs the test, so its output cannot be summarised away or invented.
-function runShell(command, cwd, timeoutMs) {
+// It has no time limit. It is listed with the agents, so the Arbiter can restart it if it is hung:
+// a run killed that way starts again.
+async function runShell(command, cwd, registry, isStopped) {
+  for (let n = 0; ; n += 1) {
+    const name = n ? `evidence-test-restart${n}` : "evidence-test";
+    const ran = await runShellOnce(command, cwd, registry, name);
+    if (!takeRestartMark(registry, name) || isStopped()) return ran;
+  }
+}
+
+function runShellOnce(command, cwd, registry, name) {
   return new Promise((resolve) => {
     const started = Date.now();
-    const child = spawn(command, { cwd, shell: true, windowsHide: true, env: process.env });
+    const child = spawn(command, { cwd, shell: true, windowsHide: true, env: process.env, detached: process.platform !== "win32" });
+    const log = path.join(tmpdir(), "committee-logs", `${path.basename(path.dirname(cwd))}-${name}-${process.pid}.log`);
+    mkdirSync(path.dirname(log), { recursive: true });
+    writeFileSync(log, "");
+    if (child.pid) registerAgent(registry, { name, title: "evidence test command", model: "(the test command)", pid: child.pid, log });
     let out = "";
     const keep = (d) => {
       if (out.length < 2_000_000) out += d;
+      appendFileSync(log, d);
     };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
-    const timer = timeoutMs == null ? null : setTimeout(() => child.kill("SIGKILL"), timeoutMs);
     child.on("close", (code, signal) => {
-      clearTimeout(timer);
+      unregisterAgent(registry, name);
       resolve({ code, signal, out, seconds: ((Date.now() - started) / 1000).toFixed(1) });
     });
     child.on("error", (e) => {
-      clearTimeout(timer);
+      unregisterAgent(registry, name);
       resolve({ code: null, out: `could not start: ${e.message}`, seconds: "0" });
     });
   });
@@ -117,7 +129,7 @@ export async function evidenceRun({ dir, run, cfg, fields, env }) {
         profile: "tester",
         addDirs: [erDir],
         prompt: testerPrompt({ worktree, testPath, commandPath }),
-        timeoutMs: noTimeLimit(run) ? null : parseDuration(cfg.memberTimeout),
+        timeoutMs: null,
         env,
       });
       if (existsSync(commandPath)) command = readFileSync(commandPath, "utf8").split(/\r?\n/).map((l) => l.trim()).find(Boolean) || null;
@@ -137,7 +149,7 @@ export async function evidenceRun({ dir, run, cfg, fields, env }) {
   if (job.state === "failed") return job;
   const { command, cwd, cleanup } = job;
   try {
-    const ran = await runShell(command, cwd, noTimeLimit(run) ? null : parseDuration(cfg.testTimeout));
+    const ran = await runShell(command, cwd, path.join(dir, "agents"), () => Boolean(loadRun(dir)?.stopped));
     writeFileSync(
       outputPath,
       `$ ${command}\n(run from a worktree of ${run.repo} at ${git(cwd, ["rev-parse", "--short", "HEAD"]).stdout.trim()}; exit code ${ran.code ?? ran.signal}; ${ran.seconds} s)\n----- output -----\n${ran.out}`,
@@ -154,7 +166,6 @@ export async function evidenceRun({ dir, run, cfg, fields, env }) {
         cwd: erDir,
         prompt: interpreterPrompt({ testPath, outputPath, answerPath }),
         env,
-        ...(noTimeLimit(run) ? { timeoutMs: null } : {}),
       },
       answerPath,
       (a) => ["true", "false", "unclear"].includes(a.result),
@@ -226,8 +237,7 @@ export async function audit({ dir, run, cfg, body, env, only = null }) {
           cwd: tmp,
           prompt: auditorPrompt({ claim: c.text, excerptsPath, answerPath }),
           env,
-          ...(noTimeLimit(run) ? { timeoutMs: null } : {}),
-        },
+          },
         answerPath,
         (a) => Object.keys(WORD).includes(a.supported),
       );
@@ -265,4 +275,3 @@ export function auditSection(results, extra = []) {
 
 // Research and Loop judgements run without time limits: research experiments can take hours, and
 // the Loop runs unattended with nobody to rerun a round that ran out of time.
-export const noTimeLimit = (run) => run.mode === "research" || Boolean(run.loop);
