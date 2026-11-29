@@ -34,6 +34,7 @@ if (role === "committee member" && /^Mode: research/m.test(prompt)) {
   const cwd = grab(/Your round folder: (.*?)\. handoff/);
   const work = grab(/work folder, kept for the whole judgement: (.*?)\. Put/);
   const exp = grab(/through the runner, from any folder: (.*) --name/);
+  if (!new RegExp(`Profile named "Committee Seat ${seat.slice(1)}" only`).test(prompt)) process.exit(6);
   const installed = grab(/add one line to (.*)\.$/m);
   const key = `${seat}-r${round}`;
   mkdirSync(path.join(work, "sources"), { recursive: true });

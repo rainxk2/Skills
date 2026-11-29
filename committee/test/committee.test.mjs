@@ -334,6 +334,8 @@ test("config: named models, Claude fast locked off, fast needs the cli launcher"
   assert.match(r.lines.join("\n"), /seats.c1 names "gemini", which is not in models/);
   r = check({ launcher: "paseo" });
   assert.match(r.lines.join("\n"), /seats.c2: fast mode works only with the cli launcher/);
+  r = check({ browserProfiles: { c1: "Same", c2: "Same" } });
+  assert.match(r.lines.join("\n"), /must be different Profiles/);
   r = check({ checkers: { claude: "opus", codex: "haiku" } });
   assert.match(r.lines.join("\n"), /checkers.claude must be a codex model/);
 });

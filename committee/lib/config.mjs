@@ -60,7 +60,8 @@ export function loadConfig(env = process.env) {
     memberTimeout: "45m",
     testTimeout: "10m",
     judgementsDir: null,
-    browserProfile: "Committee",
+    // One ego lite Profile per seat, so the two members never share cookies or tabs.
+    browserProfiles: { c1: "Committee Seat 1", c2: "Committee Seat 2" },
     ...raw,
   };
   const errors = [];
@@ -90,7 +91,9 @@ export function loadConfig(env = process.env) {
   if (!LAUNCHERS.includes(config.launcher)) errors.push(`launcher must be one of ${LAUNCHERS.join(", ")}`);
   if (!Number.isInteger(config.maxRounds) || config.maxRounds < 3 || config.maxRounds > 10) errors.push("maxRounds must be a whole number from 3 to 10");
   if (typeof config.assumeGrowth !== "boolean") errors.push("assumeGrowth must be true or false");
-  if (typeof config.browserProfile !== "string" || !config.browserProfile.trim()) errors.push("browserProfile must be the name of the ego lite Profile research members browse in");
+  const bp = config.browserProfiles;
+  if (!bp || typeof bp !== "object" || ["c1", "c2"].some((k) => typeof bp[k] !== "string" || !bp[k].trim())) errors.push('browserProfiles must name an ego lite Profile for each seat: { "c1": "...", "c2": "..." }');
+  else if (bp.c1 === bp.c2) errors.push("browserProfiles.c1 and browserProfiles.c2 must be different Profiles, so the members share nothing");
   for (const key of ["memberTimeout", "testTimeout"]) {
     try {
       parseDuration(config[key]);

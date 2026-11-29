@@ -227,7 +227,7 @@ async function runMember(ctx, seat) {
           expCommand: `node "${SELF}" exp --dir "${dir}" --seat ${seat}`,
           metricsPath: n > 1 ? metricsPath(dir) : null,
           installedPath: installedPath(dir),
-          browserProfile: cfg.browserProfile,
+          browserProfile: cfg.browserProfiles[seat],
         }
       : null,
   });

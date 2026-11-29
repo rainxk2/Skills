@@ -50,7 +50,7 @@ does not know which model sits in which seat. Set `COMMITTEE_CONFIG` to use anot
 | `memberTimeout` | `45m`              | How long one member, checker or auditor may run. Research mode has no limit.                             |
 | `testTimeout`   | `10m`              | How long the evidence-run command may run.                                                               |
 | `judgementsDir` | `~/Documents/Committee` | Where judgements are written. `COMMITTEE_JUDGEMENTS` also sets it.                                  |
-| `browserProfile` | `Committee`       | Research mode: the ego lite Profile members browse in. Keep it signed out of every site.                 |
+| `browserProfiles` | `{"c1": "Committee Seat 1", "c2": "Committee Seat 2"}` | Research mode: the ego lite Profile each seat browses in, one per seat. Keep them signed out of every site. |
 | `models`        |                    | Every model you can use, by a short name. The roles below pick from it.                                  |
 | `seats.c1`, `seats.c2` |             | The two members. Use one Claude and one Codex model for independent views.                               |
 | `checkers.claude`, `checkers.codex` | | Checks a seat's handoff notes. `checkers.claude` checks the Claude seat, so it must be a Codex model, and the other way round. |
@@ -205,9 +205,9 @@ Members browse with [ego lite](https://github.com/citrolabs/ego-lite) through it
 skill. Set it up once:
 
 1. Install ego lite. When it asks whether to import your Chrome data, say no.
-2. Create a Profile named `Committee` (or the name in `browserProfile`) and never sign in to
-   anything in it. ego lite's Spaces are not separate logins, so a separate Profile is what keeps
-   members away from your accounts.
+2. Create two Profiles, `Committee Seat 1` and `Committee Seat 2` (or the names in
+   `browserProfiles`), and never sign in to anything in them. ego lite's Spaces are not separate
+   logins, so separate Profiles are what keep members away from your accounts and from each other.
 3. The app adds the `ego-browser` skill to the usual skills folders. A seat that runs from its own
    `home` (for example `~/.claude-school`) needs it there too: `npx skills add citrolabs/ego-lite`
    with that home set.
