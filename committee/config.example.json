@@ -6,6 +6,7 @@
   "testTimeout": "10m",
   "judgementsDir": null,
   "browserProfiles": { "c1": "Committee Seat 1", "c2": "Committee Seat 2" },
+  "humanizerSkill": "",
   "models": {
     "astra": { "family": "codex", "model": "gpt-6.2-astra", "effort": "high", "fast": true, "auth": "subscription" },
     "sol": { "family": "codex", "model": "gpt-6.2-sol", "effort": "high", "fast": true, "auth": "subscription" },
@@ -20,6 +21,7 @@
   "checkers": { "claude": "luna", "codex": "haiku" },
   "auditors": { "claude": "sol", "codex": "opus" },
   "tester": "astra",
+  "writer": null,
   "orchestration": {
     "implementer": "astra",
     "reviewerA": "opus",

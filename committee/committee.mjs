@@ -5,7 +5,7 @@
 //   node committee.mjs new    --repo <path> --arbiter claude|codex [--title <text>] [--mode research]
 //   node committee.mjs round  ... --improved yes|no   (research, from round 3: did the last round improve?)
 //   node committee.mjs round  --dir <judgement folder> [--round N] [--timeout 90m]
-//   node committee.mjs finish --dir <judgement folder>
+//   node committee.mjs finish --dir <judgement folder> [--revise | --approve]   (research: the Writer loop)
 //   node committee.mjs status --dir <judgement folder>
 //   node committee.mjs stop   --dir <judgement folder>
 //   node committee.mjs exp    --dir <judgement folder> --seat c1|c2 --name <slug> -- <command>
@@ -15,11 +15,12 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkCitations, checkQuotes, checkVerdict, evidenceList, norm, parseHandoff, parseVerdict, positionQuotes, quoteIsReal, readIfExists, readLedger, renderHandoff, renderVerdict, resolveFile, sha256 } from "./lib/checks.mjs";
+import { checkCitations, checkQuotes, checkVerdict, evidenceList, norm, parseHandoff, parseMetrics, parseVerdict, positionQuotes, quoteIsReal, readIfExists, readLedger, renderHandoff, renderVerdict, resolveFile, sha256 } from "./lib/checks.mjs";
 import { FAMILIES, judgementsRoot, loadConfig, parseDuration, seatFingerprint } from "./lib/config.mjs";
 import { audit, evidenceRun } from "./lib/finish.mjs";
 import { killAll, killTree, runAgent, trackStarts } from "./lib/launch.mjs";
-import { checkerPrompt, memberPrompt } from "./lib/prompts.mjs";
+import { checkerPrompt, memberPrompt, writerPrompt } from "./lib/prompts.mjs";
+import { buildOutput, environmentPath, environmentSection, factCheck, findBrowser, findPandoc, listAttempts, shippable, withSection, writingDir } from "./lib/research.mjs";
 import { acquire, alive, createJudgementDir, deleteRun, evidencePath, handoffPath, lastCompleteRound, ledgerPath, loadRun, pad, release, roundDir, roundState, saveRun, seatDir, workDir } from "./lib/state.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -30,6 +31,9 @@ const RETRIES = 3;
 // Research has no round cap. It stops when the target is reached, or after this many measuring
 // rounds in a row that did not beat the best result so far (the Arbiter reports each with --improved).
 const PLATEAU = 3;
+// The Writer and the Arbiter go back and forth this many times at most; then the Arbiter's own
+// version ships, unpolished, with a note.
+const WRITER_TRIES = 3;
 
 // Everything after a lone `--` is the experiment command of `exp`, never the runner's own options.
 const all = process.argv.slice(2);
@@ -45,7 +49,6 @@ const asJson = argv.includes("--json");
 const cmdLine = (sub, dir, extra = "") => `node "${SELF}" ${sub} --dir "${dir}"${extra}`;
 const isResearch = (run) => run.mode === "research";
 const metricsPath = (dir) => path.join(dir, "metrics.md");
-const installedPath = (dir) => path.join(dir, "installed.md");
 // The last round allowed: the config's round limit for a decision; research has none.
 const roundLimit = (run) => (isResearch(run) ? null : run.maxRounds);
 
@@ -114,6 +117,7 @@ function cmdNew() {
   const arbiter = opt("arbiter");
   if ((!opt("repo") && mode !== "research") || !existsSync(repo) || !statSync(repo).isDirectory()) return answer(false, [`No folder at ${opt("repo") || "(none given)"}.`], "pass --repo with the folder the problem is about.");
   if (!FAMILIES.includes(arbiter)) return answer(false, ["--arbiter must be claude or codex: the family of the model you are."], "run new again with --arbiter claude or --arbiter codex.");
+  if (mode === "research" && !cfg.writer) return answer(false, ["Research mode needs a Writer seat (it polishes the final report and writes the Korean version), and none is set."], "ask the user to choose a Writer model in the Arbiter panel (Committee tab, Writer card), then run new again. Do not open the config yourself.");
   const { n, dir } = createJudgementDir(path.join(judgementsRoot(cfg), path.basename(repo)));
   mkdirSync(roundDir(dir, 1));
   const run = { version: 1, judgement: n, repo, title: opt("title") || "", arbiter, mode, maxRounds: cfg.maxRounds, assumeGrowth: cfg.assumeGrowth, seats: seatFingerprint(cfg), evidence: {}, rounds: {}, quoteFailures: {}, verdictFailures: 0, evidenceRun: null, created: new Date().toISOString() };
@@ -128,10 +132,10 @@ function cmdNew() {
       true,
       [
         `Research judgement ${n} created: ${dir}`,
-        `No round limit. After round 1 you suggest targets to the user and they choose; it ends when the target is reached or after ${PLATEAU} measuring rounds in a row without improvement.`,
+        `No round limit. After round 1 you suggest target metrics to the user and they choose; it ends when every target is reached, or after ${PLATEAU} measuring rounds in a row without improvement.`,
         `The report will be copied to ${run.out} when it finishes.`,
       ],
-      `write ${path.join(roundDir(dir, 1), "document.md")}: the question, the user's answers, and what round 1 must do (research the topic, list the methodologies worth testing, propose metrics and a format for comparing them). An "## Evidence" list is optional. Then run: ${cmdLine("round", dir, " --round 1")}`,
+      `write ${path.join(roundDir(dir, 1), "document.md")}: the question, the user's answers, and what round 1 must do (research the topic from credible sources, list the methodologies worth testing (or say none exists and how one could be developed), propose target metrics and a format for comparing them). An "## Evidence" list is optional. Then run: ${cmdLine("round", dir, " --round 1")}`,
       { dir, judgement: n, maxRounds: null, mode, out: run.out },
     );
   }
@@ -159,7 +163,10 @@ function checkDocument(dir, run, n, bonus) {
   // pick the metric that flatters their favourite after seeing the results.
   if (isResearch(run) && n > 1) {
     const metrics = metricsPath(dir);
-    if (!existsSync(metrics) || !readFileSync(metrics, "utf8").trim()) return { stop: false, msg: `${metrics} is missing: decide the methodologies, metrics and format from the round 1 proposals and write it first` };
+    if (!existsSync(metrics) || !readFileSync(metrics, "utf8").trim()) return { stop: false, msg: `${metrics} is missing: write what the user chose from your suggestion (targets, methodologies, how each metric is measured, the format) first` };
+    const parsed = parseMetrics(readFileSync(metrics, "utf8"));
+    if (!parsed.ok) return { stop: false, msg: `${metrics}: ${parsed.problem}` };
+    run.targets = parsed.targets;
     if (!run.metrics) run.metrics = sha256(metrics);
     else if (sha256(metrics) !== run.metrics) {
       run.failed = "metrics.md changed after round 2 started";
@@ -226,7 +233,8 @@ async function runMember(ctx, seat) {
           judgementDir: dir,
           expCommand: `node "${SELF}" exp --dir "${dir}" --seat ${seat}`,
           metricsPath: n > 1 ? metricsPath(dir) : null,
-          installedPath: installedPath(dir),
+          environmentPath: environmentPath(dir),
+          attempts: path.join(workDir(dir, seat), "attempts"),
           browserProfile: cfg.browserProfiles[seat],
         }
       : null,
@@ -344,15 +352,16 @@ async function cmdRound() {
   if (run.evidenceRun && !bonus) return answer(false, ["After the evidence run only its one extra round may run."], `run round ${run.evidenceRun.bonusRound}, or write verdict.md and run finish.`);
   const limit = roundLimit(run);
   if (limit && n > limit && !bonus) return answer(false, [`Round ${n} is above the round limit (${limit}).`], `write verdict.md from what you have, then run: ${cmdLine("finish", dir)}`);
-  // Research from round 3: the Arbiter says whether the last round beat the best result so far.
-  if (isResearch(run) && n >= 3) {
+  // Research with targets, from round 3: the Arbiter says whether the last round beat the best
+  // result so far on any target metric. Research with nothing to measure ends on agreement instead.
+  if (isResearch(run) && n >= 3 && (run.targets || []).length) {
     const said = opt("improved");
     if (!["yes", "no"].includes(said)) return answer(false, [`Round ${n} did not start: say whether round ${n - 1} beat the best result so far, with --improved yes or --improved no.`], `run: ${cmdLine("round", dir, ` --round ${n} --improved yes|no`)}`);
     run.improved[n - 1] = said;
     saveRun(dir, run);
     let flat = 0;
     for (let r = n - 1; r >= 3 && run.improved[r] === "no"; r -= 1) flat += 1;
-    if (flat >= PLATEAU) return answer(false, [`Rounds ${n - PLATEAU} to ${n - 1} brought no improvement over the best result, so the research stops here.`], `write the report (verdict.md) with target: not reached and the best result reached, then run: ${cmdLine("finish", dir)}`);
+    if (flat >= PLATEAU) return answer(false, [`Rounds ${n - PLATEAU} to ${n - 1} brought no improvement over the best result, so the research stops here.`], `make the figures, write the report (verdict.md) with target: not reached and the best result reached, then run: ${cmdLine("finish", dir)}`);
   }
   if (!existsSync(MEMBER_RULES)) return answer(false, [`The member rules are missing: ${MEMBER_RULES}.`], "ask the user to reinstall the committee skill, then run this round again.");
   const docProblem = checkDocument(dir, run, n, bonus);
@@ -391,21 +400,38 @@ async function cmdRound() {
     const lines = [`Round ${n}${bonus ? " (the extra round after the evidence run)" : limit ? ` of ${limit}` : ""}: both members finished.`];
     const failed = checks.c1.failed + checks.c2.failed;
     lines.push(`Handoff check: ${failed} ${failed === 1 ? "note" : "notes"} failed (C1 ${checks.c1.failed}, C2 ${checks.c2.failed}).${SEATS.filter((s) => checks[s].missing).map((s) => ` ${s.toUpperCase()} wrote no handoff notes.`).join("")}`);
+    if (isResearch(run)) lines.push(...attemptLines(dir, n));
     if (before !== null && after !== before) lines.push(`Warning: the repository changed during this round. Members must not edit it. git status now shows:\n${after}`);
     const files = SEATS.map((s) => path.relative(dir, evidencePath(dir, n, s))).join(" and ");
+    const unmeasured = isResearch(run) && n >= 2 && !(run.targets || []).length;
     const next = isResearch(run) && n === 1
-      ? `read ${files}. Then ask the user: suggest which metrics to target, the target values and why, from the members' proposals, and wait for their answer. Write what they chose in ${metricsPath(dir)}: the methodologies to test, each metric and how it is measured, the target, and the format of the Performance section (it is fixed once round 2 starts). Then write round-2/document.md telling the members to run those tests, and run: ${cmdLine("round", dir, " --round 2")}`
+      ? `read ${files}. Then ask the user: suggest which metrics to target (one or more), the target values and why, from the members' proposals, and wait for their answer. If the sources already settle the question (a simple lookup), also offer to finish now instead. To finish, write the report with target: none and run: ${cmdLine("finish", dir)}. Otherwise write what they chose in ${metricsPath(dir)} (a --- block with a targets: line such as "targets: f1-score >= 90; accuracy >= 95", or "targets: none" when there is nothing to measure; then the methodologies, how each metric is measured, and the format; it is fixed once round 2 starts). Then write round-2/document.md telling the members to run those tests, and run: ${cmdLine("round", dir, " --round 2")}`
+      : unmeasured
+      ? `read ${files} and the attempt reports in work/c1/attempts/ and work/c2/attempts/. Nothing is measured, so the research ends when the members agree or a round moves nothing: then write the report (target: none) and run: ${cmdLine("finish", dir)}. Otherwise write round-${n + 1}/document.md and run: ${cmdLine("round", dir, ` --round ${n + 1}`)}`
       : bonus
       ? `read ${files}, then rewrite verdict.md: rule by the meaning decided before the test (evidence-run/test.md), note any member's objection, or use status conditional if the result was unclear. Then run: ${cmdLine("finish", dir)}`
       : limit && n >= limit
         ? `read ${files}. This was the last round the limit allows: write verdict.md, then run: ${cmdLine("finish", dir)}`
         : isResearch(run) && n >= 2
-        ? `read ${files} and compare the results with the target in metrics.md and the best result so far. If the target is reached, write the report (target: reached) and run: ${cmdLine("finish", dir)}. Otherwise write round-${n + 1}/document.md asking the members to beat the best result, and run: ${cmdLine("round", dir, ` --round ${n + 1} --improved yes|no`)} (yes if this round beat the best result so far)`
+        ? `read ${files} and the attempt reports in work/c1/attempts/ and work/c2/attempts/, and compare their numbers with the targets in metrics.md and the best result so far. If every target is reached, make the figures, write the report (target: reached) and run: ${cmdLine("finish", dir)}. Otherwise write round-${n + 1}/document.md asking the members to beat the best result, and run: ${cmdLine("round", dir, ` --round ${n + 1} --improved yes|no`)} (yes if any target metric beat its best so far)`
         : `read ${files}. If a real disagreement remains and this round moved something, write round-${n + 1}/document.md and run: ${cmdLine("round", dir, ` --round ${n + 1}`)}. Otherwise write verdict.md and run: ${cmdLine("finish", dir)}`;
     return answer(true, lines, next, { round: n, failures: st.failures });
   } finally {
     release(dir, run);
   }
+}
+
+// Research: what each seat recorded as attempts this round, and any attempt the runner cannot sort.
+function attemptLines(dir, n) {
+  const all = listAttempts(dir);
+  const mine = all.filter((a) => a.meta && a.meta.round === n);
+  const lines = [];
+  if (n >= 2 || mine.length) {
+    const per = SEATS.map((s) => `${s.toUpperCase()} ${mine.filter((a) => a.seat === s).length}`).join(", ");
+    lines.push(`Attempts this round: ${mine.length} (${per}).${mine.map((a) => `\n- work/${a.seat}/attempts/${a.id}: ${a.meta.method}, ${a.meta.status === "failed" ? "failed" : Object.entries(a.meta.metrics || {}).map(([k, v]) => `${k} ${v}`).join(", ") || "no metrics"}`).join("")}`);
+  }
+  for (const a of all.filter((x) => x.problem)) lines.push(`Warning: work/${a.seat}/attempts/${a.id}: ${a.problem}. It will be filed as unsorted.`);
+  return lines;
 }
 
 // ---- finish -----------------------------------------------------------------------------------
@@ -416,6 +442,9 @@ async function cmdFinish() {
   const { dir, run } = judgement();
   if (!dir) return;
   const verdictPath = path.join(dir, "verdict.md");
+  // Research: once the Writer has started, finish only moves the Writer loop on.
+  if (isResearch(run) && run.writing) return finishWriting(dir, run, cfg);
+  if (argv.includes("--revise") || argv.includes("--approve")) return answer(false, ["The Writer has not started: --revise and --approve come after the first finish."], `run: ${cmdLine("finish", dir)}`);
   const text = readIfExists(verdictPath);
   if (!text) return answer(false, ["There is no verdict.md yet."], `write ${verdictPath}, then run this again.`);
   const parsed = parseVerdict(text);
@@ -424,6 +453,7 @@ async function cmdFinish() {
     return answer(false, [`The evidence run is done, but its extra round ${er.bonusRound} has not run.`], `write round-${er.bonusRound}/document.md with the test result, then run: ${cmdLine("round", dir, ` --round ${er.bonusRound}`)}`);
   }
   const problems = checkVerdict(parsed, { afterEvidence: Boolean(er), research: isResearch(run) });
+  if (isResearch(run) && !["failed-procedural", "stopped"].includes(parsed.fields.status)) problems.push(...figureProblems(dir, parsed));
   if (problems.length) {
     run.verdictFailures += 1;
     saveRun(dir, run);
@@ -452,55 +482,173 @@ async function cmdFinish() {
     const fields = { ...parsed.fields };
     let body = parsed.body.replace(/\n## Audit\n[\s\S]*$/, "\n");
     let lines = [`Verdict: ${status}.`];
-    if (!["failed-procedural", "stopped"].includes(status)) {
+    const audited = !["failed-procedural", "stopped"].includes(status);
+    if (audited) {
       const result = await audit({ dir, run, cfg, body });
       body = `${body.trimEnd()}\n\n${result.section}`;
       const summary = Object.entries(result.counts).map(([k, v]) => `${v} ${k.toLowerCase()}`).join(", ");
       fields.audit = summary;
       lines.push(`Audit: ${summary}.`);
     }
-    if (isResearch(run)) body = withInstalled(body, dir);
+    if (isResearch(run)) {
+      // The runner, not the Arbiter, writes the tested environment, so it is never left out.
+      body = withSection(body, environmentSection(dir), "Tested environment");
+      if (!audited) {
+        // A failed or stopped research skips the Writer: what there is ships as it is.
+        fields.done = "true";
+        writeFileSync(verdictPath, renderVerdict({ fields, body }));
+        return deliver(dir, run, { report: shippable(fields, body) }, lines, { keepRun: true });
+      }
+      writeFileSync(verdictPath, renderVerdict({ fields, body }));
+      mkdirSync(writingDir(dir), { recursive: true });
+      writeFileSync(path.join(writingDir(dir), "source.md"), shippable(fields, body));
+      run.writing = { tries: 0 };
+      saveRun(dir, run);
+      const problems = await runWriter(dir, run, cfg, null);
+      return writerAnswer(dir, run, [...lines, ...writerLines(problems)]);
+    }
     fields.done = "true";
     writeFileSync(verdictPath, renderVerdict({ fields, body }));
-    if (isResearch(run)) {
-      const copied = copyReport(dir, run, verdictPath);
-      lines.push(copied ? `Report copied to ${copied}.` : `The report could not be copied to ${run.out}; it stays in ${verdictPath}.`);
-    }
-    if (["failed-procedural", "stopped"].includes(status)) release(dir, run);
+    if (!audited) release(dir, run);
     else deleteRun(dir);
-    const audited = !["failed-procedural", "stopped"].includes(status);
-    const where = isResearch(run) ? (lines.at(-1).match(/^Report copied to (.*)\.$/) || [])[1] || verdictPath : verdictPath;
-    return answer(true, lines, `tell the user the result: ${where}.${audited ? ' Mention any audit line that is not "Supported".' : ""}${isResearch(run) ? " Also say what was installed on their PC (the report lists it)." : ""}`, { status });
+    return answer(true, lines, `tell the user the result: ${verdictPath}.${audited ? ' Mention any audit line that is not "Supported".' : ""}`, { status });
   } finally {
     if (existsSync(path.join(dir, "run.json"))) release(dir, run);
   }
 }
 
-// Research: the runner, not the Arbiter, adds what members installed outside their work folders, so
-// the list is never left out of the report.
-function withInstalled(body, dir) {
-  const lines = (readIfExists(installedPath(dir)) || "").split("\n").map((l) => l.trim().replace(/^[-*]\s*/, "")).filter(Boolean);
-  const section = ["## Installed on your PC", "", ...(lines.length ? lines.map((l) => `- ${l}`) : ["Nothing was installed outside the work folders."]), ""].join("\n");
-  const clean = body.replace(/\n## Installed on your PC\n[\s\S]*?(?=\n## |$)/, "\n");
-  const audit = clean.search(/\n## Audit\n/);
-  return audit >= 0 ? `${clean.slice(0, audit).trimEnd()}\n\n${section}${clean.slice(audit)}` : `${clean.trimEnd()}\n\n${section}`;
+// ---- research: figures, the Writer, the output folder ------------------------------------------
+
+// A report with targets must show its comparison graph, made from the recorded numbers.
+function figureProblems(dir, parsed) {
+  const metrics = parseMetrics(readIfExists(metricsPath(dir)) || "");
+  if (!metrics.ok || !metrics.targets.length || parsed.fields.target === "none") return [];
+  const images = [...parsed.body.matchAll(/!\[[^\]]*\]\(([^)\s]+)[^)]*\)/g)].map((m) => m[1]);
+  if (!images.some((p) => /^figures\//.test(p))) return ["a research report with targets needs its comparison graph: put the image in figures/ and link it under ## Outcome, like ![All methods](figures/comparison.png)"];
+  const missing = images.filter((p) => /^figures\//.test(p) && !existsSync(path.join(dir, ...p.split("/"))));
+  return missing.length ? [`these figures do not exist: ${missing.join(", ")}`] : [];
 }
 
-// The finished report goes to the folder the user started from, as research-NNN-<title>/report.md,
-// with the judgement's figures/ folder beside it. Returns the report path, or null.
-function copyReport(dir, run, verdictPath) {
-  try {
-    const slug = (run.title || "research").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "research";
-    let target = path.join(run.out, `research-${pad(run.judgement)}-${slug}`);
-    for (let i = 2; existsSync(target); i += 1) target = path.join(run.out, `research-${pad(run.judgement)}-${slug}-${i}`);
-    mkdirSync(target, { recursive: true });
-    const text = readFileSync(verdictPath, "utf8");
-    writeFileSync(path.join(target, "report.md"), `${text.trimEnd()}\n\n---\nFull judgement (rounds, saved sources, experiment outputs): ${dir}\n`);
-    if (existsSync(path.join(dir, "figures"))) cpSync(path.join(dir, "figures"), path.join(target, "figures"), { recursive: true });
-    return path.join(target, "report.md");
-  } catch {
-    return null;
+const draftPaths = (dir) => ({ source: path.join(writingDir(dir), "source.md"), en: path.join(writingDir(dir), "report.en.md"), ko: path.join(writingDir(dir), "report.ko.md"), feedback: path.join(writingDir(dir), "feedback.md") });
+
+function draftProblems(dir) {
+  const p = draftPaths(dir);
+  const source = readFileSync(p.source, "utf8");
+  return [...factCheck(source, readIfExists(p.en), "report.en.md"), ...factCheck(source, readIfExists(p.ko), "report.ko.md")];
+}
+
+// One Writer draft, with one automatic retry when the runner's own check (numbers, citations,
+// figures) fails. `feedback` is the Arbiter's file of changed facts, on a revision.
+async function runWriter(dir, run, cfg, feedback) {
+  const p = draftPaths(dir);
+  let problems = [];
+  for (let attempt = 0; attempt < 2 && !stopped(dir, run); attempt += 1) {
+    // A first draft starts clean; a revision edits the drafts the Arbiter just read.
+    if (attempt === 0 && !feedback) for (const f of [p.en, p.ko]) rmSync(f, { force: true });
+    await runAgent(cfg.writer, {
+      launcher: cfg.launcher,
+      name: `j${pad(run.judgement)}-writer-${run.writing.tries}-${attempt}`,
+      title: `Committee j${pad(run.judgement)} writer`,
+      label: `j${pad(run.judgement)}`,
+      cwd: writingDir(dir),
+      addDirs: [dir],
+      profile: "writer",
+      prompt: writerPrompt({ sourcePath: p.source, enPath: p.en, koPath: p.ko, feedbackPath: feedback, problems, humanizerSkill: cfg.humanizerSkill, figuresDir: path.join(dir, "figures") }),
+      timeoutMs: null,
+    });
+    problems = draftProblems(dir);
+    if (!problems.length) break;
   }
+  run.writing.tries += 1;
+  saveRun(dir, run);
+  return problems;
+}
+
+const writerLines = (problems) => (problems.length ? ["The runner's check of the Writer's drafts found:", ...problems.map((x) => `- ${x}`)] : ["The Writer's drafts keep every number, citation and figure (the runner checked)."]);
+
+function writerAnswer(dir, run, lines) {
+  const p = draftPaths(dir);
+  const left = WRITER_TRIES - run.writing.tries;
+  return answer(
+    true,
+    [...lines, `Writer drafts: ${p.en} and ${p.ko}. ${left > 0 ? `${left} more ${left === 1 ? "revision" : "revisions"} allowed.` : "No revisions are left: another --revise ships your own version."}`],
+    `compare both drafts with your report (${p.source}): no fact, number, result or recommendation may change meaning, and the Korean must say the same as the English. If something changed, write ${p.feedback} listing each change and run: ${cmdLine("finish", dir, " --revise")}. If nothing changed, run: ${cmdLine("finish", dir, " --approve")}`,
+    { drafts: { en: p.en, ko: p.ko }, triesLeft: left },
+  );
+}
+
+async function finishWriting(dir, run, cfg) {
+  const p = draftPaths(dir);
+  const revise = argv.includes("--revise");
+  const approve = argv.includes("--approve");
+  if (!revise && !approve) return writerAnswer(dir, run, ["The Writer has already drafted this report."]);
+  const locked = acquire(dir, run, "finish");
+  if (locked) return answer(false, [`finish did not start: ${locked}.`], "wait for it to finish.");
+  track(dir, run);
+  try {
+    const { fields } = parseVerdict(readFileSync(path.join(dir, "verdict.md"), "utf8"));
+    const lines = [`Verdict: ${fields.status}.`];
+    if (approve) {
+      const problems = draftProblems(dir);
+      if (problems.length) return answer(false, ["The drafts cannot ship yet:", ...problems.map((x) => `- ${x}`)], `write ${p.feedback} with these problems and run: ${cmdLine("finish", dir, " --revise")}`);
+      return deliver(dir, run, { report: readFileSync(p.en, "utf8"), "report.ko": readFileSync(p.ko, "utf8") }, lines);
+    }
+    const feedback = readIfExists(p.feedback);
+    if (!feedback || !feedback.trim()) return answer(false, [`There is no ${p.feedback}.`], `write in it each fact the drafts changed, then run: ${cmdLine("finish", dir, " --revise")}`);
+    // Each revision's feedback is kept, so the next one starts from an empty file.
+    const kept = path.join(writingDir(dir), `feedback-${run.writing.tries}.md`);
+    writeFileSync(kept, feedback);
+    rmSync(p.feedback, { force: true });
+    if (run.writing.tries >= WRITER_TRIES) {
+      // Stuck: the Arbiter's own version ships. The last Korean draft ships only if the runner's
+      // check passes, marked as not approved.
+      const source = readFileSync(p.source, "utf8");
+      const ko = readIfExists(p.ko);
+      const koOk = ko && !factCheck(source, ko, "report.ko.md").length;
+      const note = `> Note: after ${WRITER_TRIES} drafts the Writer's polished version still changed facts, so this is the Arbiter's own version, unpolished.`;
+      const reports = { report: withNote(source, note) };
+      if (koOk) reports["report.ko"] = withNote(ko, "> 참고: 이 한국어 버전은 Writer의 마지막 초안이며, Arbiter가 사실 변경 여부를 승인하지 않았습니다. 영어 버전(report.md)이 기준입니다.");
+      lines.push(`The Writer was stuck after ${WRITER_TRIES} drafts, so your own version ships, unpolished.${koOk ? " The last Korean draft ships too, marked as not approved." : " The Korean draft failed the runner's check, so no Korean report was made."}`);
+      return deliver(dir, run, reports, lines);
+    }
+    const problems = await runWriter(dir, run, cfg, kept);
+    return writerAnswer(dir, run, [...lines, ...writerLines(problems)]);
+  } finally {
+    if (existsSync(path.join(dir, "run.json"))) release(dir, run);
+  }
+}
+
+function withNote(text, note) {
+  const title = /^#\s+.+\n/.exec(text);
+  return title ? `${title[0]}\n${note}\n${text.slice(title[0].length)}` : `${note}\n\n${text}`;
+}
+
+// Builds research-NNN-<title>/ in the folder the user started from, marks the verdict done, and
+// tells the Arbiter what to say.
+function deliver(dir, run, reports, lines, { keepRun = false } = {}) {
+  const verdictPath = path.join(dir, "verdict.md");
+  const parsed = parseVerdict(readFileSync(verdictPath, "utf8"));
+  if (parsed.fields.done !== "true") writeFileSync(verdictPath, renderVerdict({ fields: { ...parsed.fields, done: "true" }, body: parsed.body }));
+  let out;
+  try {
+    out = buildOutput({ dir, run, reports, figuresDir: path.join(dir, "figures"), pandoc: findPandoc(), browser: findBrowser() });
+  } catch (e) {
+    lines.push(`The output folder could not be made in ${run.out}: ${e.message}. Everything stays in ${dir}.`);
+    if (keepRun) release(dir, run);
+    else deleteRun(dir);
+    return answer(true, lines, `tell the user the result is in ${verdictPath}, and why the folder was not made.`, { status: parsed.fields.status });
+  }
+  lines.push(`Output folder: ${out.target}`, ...out.files.map((f) => `- ${path.relative(out.target, f)}`));
+  if (out.problems.length) lines.push("Problems:", ...out.problems.map((x) => `- ${x}`));
+  if (keepRun) release(dir, run);
+  else deleteRun(dir);
+  const pdf = out.files.find((f) => /report\.pdf$/.test(f));
+  return answer(
+    true,
+    lines,
+    `tell the user the result and where the folder is (${out.target}${pdf ? `; the PDF is ${pdf}` : ""}). Mention any audit line that is not "Supported", anything the Tested environment section says was installed system-wide, and any problem above.`,
+    { status: parsed.fields.status, out: out.target, files: out.files },
+  );
 }
 
 // ---- exp ----------------------------------------------------------------------------------------

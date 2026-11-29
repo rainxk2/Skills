@@ -25,15 +25,16 @@ export function memberPrompt({ seat, judgement, round, rulesPath, repo, docPath,
 
 // The research-mode lines of a member's prompt. The fixed rules are in member.md; these are the
 // paths and commands for this judgement.
-function researchLines({ seat, work, judgementDir, expCommand, metricsPath, installedPath, browserProfile }) {
+function researchLines({ seat, work, judgementDir, expCommand, metricsPath, environmentPath, attempts, browserProfile }) {
   return [
     "Mode: research. Follow the \"Research mode\" section of your rules; it replaces \"What you do\".",
     `- Your seat's work folder, kept for the whole judgement: ${work}. Put code, saved pages (sources/) and anything you build here.`,
     `- Judgement folder (cite saved files relative to it, like work/${seat}/sources/page.md): ${judgementDir}`,
     `- Run every experiment whose result you cite through the runner, from any folder: ${expCommand} --name <short-name> -- <command>`,
-    metricsPath ? `- The methodologies to test, the metrics and the format are fixed in ${metricsPath}. Measure exactly those.` : "- No metrics are fixed yet: this round researches the topic and proposes them.",
+    metricsPath ? `- The targets, the methodologies to test, the metrics and the format are fixed in ${metricsPath}. Measure exactly those.` : "- No metrics are fixed yet: this round researches the topic and proposes them.",
+    `- Each methodology you try is one attempt folder under ${attempts}/ (see "Attempts" in your rules). Earlier attempts of your seat are there too: read their attempt.md before you start.`,
     `- Browse with the ego-browser skill, in the ego lite Profile named "${browserProfile}" only. If ego lite is not available, use your own web tools.`,
-    `- Anything you install outside your work folder: add one line to ${installedPath}.`,
+    `- Every tool, library or language you use, with its version: add one line to ${environmentPath} ("- name version"; add [system-wide] for anything you installed outside your work folder).`,
   ];
 }
 
@@ -50,7 +51,7 @@ export function checkerPrompt({ repo, handoffPath, items, answerPath, research }
     "",
     'For each item, decide whether what it says it found, or ruled out, is correct. Read whatever you need anywhere in the repository to confirm or refute it, including the code around the cited lines. For a "Ruled out" item, repeat the search its "How:" line describes. Judge only what the item claims: do not research new questions.',
     research
-      ? `This is a research judgement. Web sources are saved copies of pages, and results are experiment outputs the runner recorded (files under ${research.judgementDir}/work/<seat>/runs/). Do not redo the research. For each item check: the cited saved copy or output really says what the item claims; a number matches the output exactly; the source is fit for the claim (official documentation or a primary source beats a forum post, and an old page may be out of date). Fail an item whose source does not support it, or whose source is too weak for what it claims, and say why. Also re-open a few of the cited URLs (the ones the most important items rest on) and compare the live page with the saved copy: fail an item when the live page clearly contradicts its saved copy, or when the saved copy is plainly not that page. A page you cannot reach, or one that changed since in ways that do not touch the claim, is no reason to fail. Only read pages: never sign in, submit a form, or post.`
+      ? `This is a research judgement. Web sources are saved copies of pages, and results are experiment outputs the runner recorded (files under ${research.judgementDir}/work/<seat>/runs/). Do not redo the research. For each item check: the cited saved copy or output really says what the item claims; a number matches the output exactly; the source is credible (research papers, official documentation, the project's own repository and maintainers, standards and official benchmarks are; forums, social media, personal or Medium-style blogs, SEO pages and a tool maker's own blog posts or marketing are not), and an old page may be out of date. Fail an item whose source does not support it, or is not credible, and say why. A "Derived" item is the members' own reasoning: check that each premise says what the item claims, then follow its numbered steps one by one, and fail it at the first step that does not follow from the premises and the steps before it (name that step). For math, a Derived item must cite a Lean proof whose run compiled with exit code 0. Also re-open a few of the cited URLs (the ones the most important items rest on) and compare the live page with the saved copy: fail an item when the live page clearly contradicts its saved copy, or when the saved copy is plainly not that page. A page you cannot reach, or one that changed since in ways that do not touch the claim, is no reason to fail. Only read pages: never sign in, submit a form, or post.`
       : "",
     "Quote, word for word, the lines you relied on.",
     "",
@@ -102,5 +103,25 @@ export function auditorPrompt({ claim, excerptsPath, answerPath }) {
     "",
     `Write your answer to ${answerPath} and nothing else, as JSON:`,
     '{"supported":"yes","reason":"one line","quotes":["<exact text from the excerpts>"]}',
+  ]);
+}
+
+export function writerPrompt({ sourcePath, enPath, koPath, feedbackPath, problems, humanizerSkill, figuresDir }) {
+  return list([
+    "Role: report writer",
+    "A research committee finished, and its Arbiter wrote the report. You make it read well, as a person would write it, without changing a single fact.",
+    "",
+    `- The Arbiter's report: ${sourcePath}`,
+    `- Its figures (image links like figures/comparison.png point here): ${figuresDir}`,
+    humanizerSkill ? `- Use the ${humanizerSkill} skill for the English and Korean wording, so the report does not read as machine-written.` : "",
+    feedbackPath ? `- This is a revision. The Arbiter found facts your last drafts changed: ${feedbackPath}. Fix exactly those in ${enPath} and ${koPath}, and keep the rest.` : "",
+    problems && problems.length ? `- The runner's check of your last drafts found: ${problems.join("; ")}. Fix these.` : "",
+    "",
+    "Rules:",
+    "- Keep every number, result, citation (the file references in parentheses or backticks), image link, table and code block exactly as it is. Keep every heading in the English version, in the same order.",
+    "- Change wording only: shorter sentences, plain words, no filler, no repetition. Never add a claim, a number or a source, and never drop one.",
+    "- The Korean version says exactly what the English one says. Keep technical terms, metric names, method names, library names and code in English.",
+    "",
+    `Write the English version to ${enPath} and the Korean version to ${koPath}. Write nothing anywhere else. Do not reply with a summary: the files are the result.`,
   ]);
 }

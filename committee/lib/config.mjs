@@ -62,6 +62,10 @@ export function loadConfig(env = process.env) {
     judgementsDir: null,
     // One ego lite Profile per seat, so the two members never share cookies or tabs.
     browserProfiles: { c1: "Committee Seat 1", c2: "Committee Seat 2" },
+    // Research mode: the Writer polishes the final report and writes the Korean version, using
+    // this skill when it is set (a humanizer, so the report does not read as machine-written).
+    writer: null,
+    humanizerSkill: "",
     ...raw,
   };
   const errors = [];
@@ -85,6 +89,13 @@ export function loadConfig(env = process.env) {
   const testerNamed = typeof config.tester === "string";
   config.tester = pick(config.tester, "tester");
   roles.push([config.tester, "tester", testerNamed]);
+  // The Writer is optional here: only research mode needs one, and `new --mode research` asks for it.
+  if (config.writer !== null && config.writer !== undefined) {
+    const writerNamed = typeof config.writer === "string";
+    config.writer = pick(config.writer, "writer");
+    roles.push([config.writer, "writer", writerNamed]);
+  } else config.writer = null;
+  if (typeof config.humanizerSkill !== "string" || (config.humanizerSkill && !/^[\w:.-]+$/.test(config.humanizerSkill))) errors.push("humanizerSkill must be empty or a skill name (letters, digits, _ : . -)");
   if (config.launcher === "paseo") {
     for (const [spec, where] of roles) if (spec && spec.fast) errors.push(`${where}: fast mode works only with the cli launcher`);
   }

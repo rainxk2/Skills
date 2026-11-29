@@ -79,7 +79,8 @@ function rulePath(dir) {
 
 // Permission profiles. "analyst" reads anything and writes only its own working folder; "tester"
 // works inside a throwaway git worktree and may run commands there; "researcher" (research-mode
-// members) runs unattended with a shell, the web and its skills, and may install software.
+// members) runs unattended with a shell, the web and its skills, and may install software;
+// "writer" reads and writes its drafts only, with its skills.
 function cliArgs(spec, { profile, cwd, addDirs }) {
   if (spec.family === "claude") {
     const args = ["-p", "--model", spec.model, "--no-session-persistence"];
@@ -89,6 +90,10 @@ function cliArgs(spec, { profile, cwd, addDirs }) {
     } else if (profile === "web-checker") {
       // A research checker reads like an analyst and may also re-open cited pages.
       args.push("--permission-mode", "dontAsk", "--allowedTools", "Read", "Grep", "Glob", "WebFetch", "Edit(./**)", `Edit(/${rulePath(cwd)}/**)`);
+    } else if (profile === "writer") {
+      // The report writer reads the judgement and writes only its drafts; Skill lets it use the
+      // humanizer skill when one is set.
+      args.push("--permission-mode", "dontAsk", "--allowedTools", "Read", "Grep", "Glob", "Skill", "Edit(./**)", `Edit(/${rulePath(cwd)}/**)`);
     } else if (profile === "researcher") {
       // Skill lets it use the ego-browser skill; nobody is there to answer a permission prompt.
       args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash", "PowerShell", "WebFetch", "WebSearch", "Skill");
