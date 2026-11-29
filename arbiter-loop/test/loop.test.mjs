@@ -112,13 +112,13 @@ test("a Loop: agreed items are built, held and waiting ones go to the user, a qu
 
   const n1 = s.loop("next", "--dir", loopDir);
   assert.equal(n1.ok, true, n1.lines.join("\n"));
-  const leads = s.calls().filter((c) => c.role === "orchestration lead");
-  assert.equal(leads.length, 1);
-  assert.equal(leads[0].family, "claude", "the lead is the orchestration.orchestrator model");
-  assert.ok(leads[0].args.includes("Bash"), "the lead may run the orchestration runner");
-  assert.match(leads[0].request, /^1\. Keep the queue in memory$/m);
-  assert.doesNotMatch(leads[0].request, /size cap/, "an item the audit held is not built");
-  assert.match(leads[0].request, /Do not build plan item 2, 3/);
+  const orchestrators = s.calls().filter((c) => c.role === "Orchestrator");
+  assert.equal(orchestrators.length, 1);
+  assert.equal(orchestrators[0].family, "claude", "the Orchestrator runs on the orchestration.orchestrator model");
+  assert.ok(orchestrators[0].args.includes("Bash"), "the Orchestrator may run the orchestration runner");
+  assert.match(orchestrators[0].request, /^1\. Keep the queue in memory$/m);
+  assert.doesNotMatch(orchestrators[0].request, /size cap/, "an item the audit held is not built");
+  assert.match(orchestrators[0].request, /Do not build plan item 2, 3/);
   const waiting = read(loopDir, "waiting.md");
   assert.match(waiting, /Item 3: Choose the retry limit/);
   assert.match(waiting, /Item 2: Add a size cap Held by the audit: claim 2 not supported/);
@@ -152,19 +152,19 @@ test("nothing to build or a failed judgement ends the Loop; a crashed Orchestrat
   const a = s.loop("new", "--repo", s.repo, "--arbiter", "codex", "--title", "a");
   judge(s, a.judgement, "---\nstatus: converged\nrounds: 1 of 5\ndecided-by: agreement. Nothing to change.\n---\n\n## Plan\n\nNothing to build.\n\n## Claims\n\n1. Only the worker reads the queue (src/worker.js:1-2).\n");
   assert.match(s.loop("next", "--dir", a.dir).ended, /left nothing to build/);
-  assert.equal(s.calls().filter((c) => c.role === "orchestration lead").length, 0);
+  assert.equal(s.calls().filter((c) => c.role === "Orchestrator").length, 0);
 
   const b = s.loop("new", "--repo", s.repo, "--arbiter", "claude", "--title", "b");
   write(path.join(b.judgement, "verdict.md"), "---\nstatus: failed-procedural\nreason: the members never finished\n---\n");
   assert.equal(s.committee("finish", "--dir", b.judgement).ok, true);
   assert.match(s.loop("next", "--dir", b.dir).ended, /ended failed-procedural: the members never finished/);
 
-  s.scenario({ leadCrashes: [1] });
+  s.scenario({ orchestratorCrashes: [1] });
   const c = s.loop("new", "--repo", s.repo, "--arbiter", "claude", "--title", "c");
   judge(s, c.judgement, converged);
   const after = s.loop("next", "--dir", c.dir);
   assert.match(after.ended, /finished \(shipped\)/, "the restarted Orchestrator finished the run");
-  assert.equal(s.calls().filter((x) => x.role === "orchestration lead" && x.runDir === JSON.parse(read(c.dir, "loop.json")).steps[0].run).length, 2);
+  assert.equal(s.calls().filter((x) => x.role === "Orchestrator" && x.runDir === JSON.parse(read(c.dir, "loop.json")).steps[0].run).length, 2);
 });
 
 test("research mode cannot join a Loop, and the Loop needs an Orchestrator", () => {

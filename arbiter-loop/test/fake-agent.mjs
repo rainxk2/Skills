@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A stand-in for `claude` and `codex` in the Loop tests. The Orchestration lead is faked here: it
+// A stand-in for `claude` and `codex` in the Loop tests. The Orchestrator is faked here: it
 // checks the request, writes outcome.md (and a question when the scenario asks). Every other role is
 // handed to the Committee's fake agent.
 import { spawnSync } from "node:child_process";
@@ -11,7 +11,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const [family, ...args] = process.argv.slice(2);
 const prompt = args.includes("--version") ? "" : readFileSync(0, "utf8");
 const role = (/^Role: (.*)$/m.exec(prompt) || [])[1];
-if (role !== "orchestration lead") {
+if (role !== "Orchestrator") {
   const r = spawnSync(process.execPath, [path.join(here, "..", "..", "committee", "test", "fake-agent.mjs"), family, ...args], { input: prompt, stdio: ["pipe", "inherit", "inherit"] });
   process.exit(r.status ?? 1);
 }
@@ -22,7 +22,7 @@ const question = grab(/write it to (.*question\.md):/);
 const request = readFileSync(path.join(runDir, "request.md"), "utf8");
 appendFileSync(process.env.FAKE_LOG, JSON.stringify({ family, role, args, request, runDir, question }) + "\n");
 const pass = Number(/pass-(\d+)/.exec(question)[1]);
-if ((scenario.leadCrashes || []).includes(pass) && !existsSync(path.join(runDir, "crashed-once"))) {
+if ((scenario.orchestratorCrashes || []).includes(pass) && !existsSync(path.join(runDir, "crashed-once"))) {
   writeFileSync(path.join(runDir, "crashed-once"), "");
   process.exit(1);
 }
