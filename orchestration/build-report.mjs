@@ -1,6 +1,6 @@
-// Builds the operator's final report from the two working files the Orchestrator wrote:
+// Builds the operator's final report from the working files the lead wrote:
 //   node build-report.mjs RUNDIR [--pr NUMBER ...] [--video N=PATH ...]
-// Reads RUNDIR/report.html and RUNDIR/report.excalidraw and writes, in RUNDIR/report/:
+// Reads RUNDIR/report.html (and RUNDIR/report.excalidraw when there is one) and writes, in RUNDIR/report/:
 //   report_1.png …  one picture per part: each task <section> in order, then the diagram
 //   report.pdf      the same parts, one per page, each page exactly the size of its part;
 //                   named report-pr_143_144.pdf when the run's pull requests are given
@@ -8,8 +8,10 @@
 // then removes the two working files, so the run keeps only finished things. Anything on the page
 // outside a task <section> and the diagram (a title, a footer) is left out.
 //
-// The diagram is drawn by Excalidraw's own code and goes where the page has
-// `<div id="diagram"></div>`, else at the end. Everything runs in a headless Edge or Chrome, and the
+// Diagrams are drawn by Excalidraw's own code. A task's diagram goes where the page has
+// `<div data-excalidraw="tasks/T001/report/pipeline.excalidraw"></div>`; the optional whole-run
+// diagram (report.excalidraw) goes where the page has `<div id="diagram"></div>`, else at the end.
+// ORCHESTRATION_BROWSER names the browser to use ("none" means none is available). Everything runs in a headless Edge or Chrome, and the
 // diagram's code comes from esm.sh, so building needs a connection. Exit code 2 means it could not
 // be built here (no browser, no connection); nothing is written or removed.
 import { spawn } from "node:child_process";
@@ -57,35 +59,53 @@ const pdfName = prs.size ? `report-pr_${[...prs].sort((a, b) => a - b).join("_")
 const htmlPath = path.join(runDir, "report.html");
 const scenePath = path.join(runDir, "report.excalidraw");
 const outDir = path.join(runDir, "report");
-const scene = JSON.parse(readFileSync(scenePath, "utf8"));
-assert(Array.isArray(scene.elements) && scene.elements.length > 0, `${scenePath}: no elements`);
-// The operator wants the diagram hand-drawn, whatever the scene says: sketchy lines and the
+// The operator wants the diagrams hand-drawn, whatever the scene says: sketchy lines and the
 // handwriting font (5 is Excalifont; Excalidraw adds its handwriting fallback for Korean).
-for (const e of scene.elements) {
-  if (!e.roughness) e.roughness = 1;
-  if (e.type === "text") e.fontFamily = 5;
+function loadScene(file) {
+  const scene = JSON.parse(readFileSync(file, "utf8"));
+  assert(Array.isArray(scene.elements) && scene.elements.length > 0, `${file}: no elements`);
+  for (const e of scene.elements) {
+    if (!e.roughness) e.roughness = 1;
+    if (e.type === "text") e.fontFamily = 5;
+  }
+  return scene;
 }
-const html = readFileSync(htmlPath, "utf8");
+let html = readFileSync(htmlPath, "utf8");
 const slot = '<div id="diagram"></div>';
-const at = html.includes(slot) ? html.indexOf(slot) : html.lastIndexOf("</body>");
-assert(at >= 0, `${htmlPath}: no ${slot} and no </body>`);
+const scenes = [];
+// Task diagrams, in page order. Each placeholder becomes <div data-diagram="N"></div>.
+html = html.replace(/<div\s+data-excalidraw="([^"]+)"\s*>\s*<\/div>/g, (_, rel) => {
+  const file = path.resolve(runDir, rel);
+  assert(existsSync(file), `${htmlPath}: diagram not found: ${rel}`);
+  scenes.push(loadScene(file));
+  return `<div data-diagram="${scenes.length - 1}"></div>`;
+});
+if (existsSync(scenePath)) {
+  scenes.push(loadScene(scenePath));
+  const at = html.includes(slot) ? html.indexOf(slot) : html.lastIndexOf("</body>") >= 0 ? html.lastIndexOf("</body>") : html.length;
+  html = html.slice(0, at) + `<div id="diagram"><div data-diagram="${scenes.length - 1}"></div></div>` + html.slice(at + (html.includes(slot) ? slot.length : 0));
+}
 
-// The page that draws the diagram: it leaves the picture, or why it failed, in window.__diagram.
+// The page that draws the diagrams: it leaves the pictures, or why it failed, in window.__diagram.
 const drawPage = `<!doctype html><meta charset="utf-8">
-<script type="application/json" id="scene">${JSON.stringify(scene).replace(/</g, "\\u003c")}</script>
+<script type="application/json" id="scenes">${JSON.stringify(scenes).replace(/</g, "\\u003c")}</script>
 <script type="importmap">{"imports":{"react":"https://esm.sh/react@19.0.0","react/jsx-runtime":"https://esm.sh/react@19.0.0/jsx-runtime","react-dom":"https://esm.sh/react-dom@19.0.0"}}</script>
 <script type="module">
 try {
   window.EXCALIDRAW_ASSET_PATH = "${LIB}";
   const { exportToSvg } = await import("${LIB}index.js?external=react,react-dom");
-  const scene = JSON.parse(document.getElementById("scene").textContent);
-  const svg = await exportToSvg({
-    elements: scene.elements,
-    appState: { ...scene.appState, exportBackground: true },
-    files: scene.files || {},
-  });
-  svg.style.cssText = "max-width:100%;height:auto";
-  window.__diagram = { svg: svg.outerHTML };
+  const scenes = JSON.parse(document.getElementById("scenes").textContent);
+  const svgs = [];
+  for (const scene of scenes) {
+    const svg = await exportToSvg({
+      elements: scene.elements,
+      appState: { ...scene.appState, exportBackground: true },
+      files: scene.files || {},
+    });
+    svg.style.cssText = "max-width:100%;height:auto";
+    svgs.push(svg.outerHTML);
+  }
+  window.__diagram = { svgs };
 } catch (e) {
   window.__diagram = { error: String(e) };
 }
@@ -131,13 +151,18 @@ const LAYOUT = `(async () => {
 })()`;
 
 async function build() {
-  const browser = BROWSERS.find((p) => existsSync(p));
+  const wanted = process.env.ORCHESTRATION_BROWSER;
+  const browser = wanted ? (wanted !== "none" && existsSync(wanted) ? wanted : null) : BROWSERS.find((p) => existsSync(p));
   if (!browser) throw unavailable("no Edge or Chrome found");
   const work = mkdtempSync(path.join(os.tmpdir(), "build-report-"));
   // Beside report.html, so its relative picture paths still resolve.
   const page = path.join(runDir, ".report-build.html");
   writeFileSync(path.join(work, "draw.html"), drawPage);
-  const proc = spawn(browser, ["--headless=new", "--disable-gpu", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${path.join(work, "profile")}`, pathToFileURL(path.join(work, "draw.html")).href], { stdio: "ignore" });
+  // Chrome refuses to start as root without --no-sandbox (containers and CI run as root).
+  const rootOnly = typeof process.getuid === "function" && process.getuid() === 0 ? ["--no-sandbox"] : [];
+  const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
+  const viaProxy = proxy ? [`--proxy-server=${proxy.replace(/\/\/[^@/]*@/, "//")}`] : [];
+  const proc = spawn(browser, ["--headless=new", "--disable-gpu", "--no-first-run", ...rootOnly, ...viaProxy, "--remote-debugging-port=0", `--user-data-dir=${path.join(work, "profile")}`, pathToFileURL(path.join(work, "draw.html")).href], { stdio: "ignore" });
   try {
     // The browser writes the debugging port it picked into its profile.
     const portFile = path.join(work, "profile", "DevToolsActivePort");
@@ -162,16 +187,19 @@ async function build() {
     // A page that is still loading has no context to evaluate in; that reads as "not yet".
     const evaluate = (expression) => send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }).then((r) => r.result?.value, () => undefined);
 
-    let svg;
-    for (let i = 0; i < 120 && !svg; i++) {
-      const drawn = JSON.parse((await evaluate("JSON.stringify(window.__diagram || null)")) || "null");
-      if (drawn?.error) throw unavailable(`the diagram could not be drawn: ${drawn.error} (is there a connection?)`);
-      svg = drawn?.svg;
-      if (!svg) await sleep(500);
+    let svgs = [];
+    if (scenes.length) {
+      let drawn = null;
+      for (let i = 0; i < 120 && !drawn?.svgs; i++) {
+        drawn = JSON.parse((await evaluate("JSON.stringify(window.__diagram || null)")) || "null");
+        if (drawn?.error) throw unavailable(`the diagrams could not be drawn: ${drawn.error} (is there a connection?)`);
+        if (!drawn?.svgs) await sleep(500);
+      }
+      if (!drawn?.svgs) throw unavailable("the diagrams were not drawn within 60 seconds (is there a connection?)");
+      svgs = drawn.svgs;
     }
-    if (!svg) throw unavailable("the diagram was not drawn within 60 seconds (is there a connection?)");
 
-    writeFileSync(page, html.slice(0, at) + `<div id="diagram">${svg}</div>` + html.slice(at + (html.includes(slot) ? slot.length : 0)));
+    writeFileSync(page, html.replace(/<div data-diagram="(\d+)"><\/div>/g, (_, n) => `<div class="diagram">${svgs[Number(n)]}</div>`));
     await send("Emulation.setDeviceMetricsOverride", { width: WIDTH, height: 900, deviceScaleFactor: 2, mobile: false });
     // The PDF uses the page's screen look, so its pages match the pictures.
     await send("Emulation.setEmulatedMedia", { media: "screen" });
@@ -211,7 +239,7 @@ async function build() {
 try {
   const count = await build();
   rmSync(htmlPath);
-  rmSync(scenePath);
+  rmSync(scenePath, { force: true });
   console.log(`report built in ${outDir}: ${pdfName}, report_1.png to report_${count}.png${videos.length ? `, ${videos.length} video(s)` : ""}`);
 } catch (e) {
   if (!e.unavailable) throw e;

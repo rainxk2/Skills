@@ -17,17 +17,18 @@ cd Skills/committee
 node install.mjs
 ```
 
-This copies the `committee` skill into `~/.claude/skills` and `~/.codex/skills` (and into
-`CLAUDE_CONFIG_DIR` and `CODEX_HOME` when they are set), then creates `~/.committee/config.json`
-from `config.example.json` if you have none. Only the Arbiter uses the installed skill. Members
+This copies the `committee` and `orchestration` skills into `~/.claude/skills` and
+`~/.codex/skills` (and into `CLAUDE_CONFIG_DIR` and `CODEX_HOME` when they are set), then creates
+`~/.committee/config.json` from `config.example.json` if you have none. A config without an
+`orchestration` section gets the example's added; nothing else in it is changed. Only the Arbiter uses the installed skill. Members
 are told by the runner to read `member.md` from the same folder, so an older `committee-member`
 skill left on the computer is ignored and a seat with its own `home` needs nothing installed.
 
-- `node install.mjs --check` changes nothing and reports what is installed, whether the config is
-  valid, and whether the `claude` and `codex` commands are found.
-- An older committee skill (the one with `spawn-round.mjs`) is kept unless you run
-  `node install.mjs --replace-old`. The `orchestration` and `arbiter-loop` skills in this repo
-  still call the old one, so replace it only when you no longer need those.
+- `node install.mjs --check` changes nothing and reports what is installed (`old` marks an older
+  version), whether the config is valid, and whether `claude`, `codex` and `gh` are found.
+- Older committee and orchestration skills (the ones with `spawn-round.mjs` and `run-role.mjs`) are
+  kept unless you run `node install.mjs --replace-old`. The `arbiter-loop` skill still calls the
+  old ones, so replace them only when you no longer need it.
 - Run the installer again after you pull changes.
 
 ## Use
@@ -135,8 +136,10 @@ When the disagreement comes down to something a test can show, the Arbiter write
 One extra round follows with the result, and the Arbiter rules by the meaning it decided. There is
 at most one evidence run per judgement. An unclear result ends as `conditional`.
 
-Tests that need new code built (`size: needs-build`) are meant for the Orchestration skill, which is
-not connected yet. For now they end as `conditional`.
+Tests that need new code built (`size: needs-build`) go through Orchestration: its Implementer
+builds what the test needs and its two reviewers check it, on a branch of its own
+(`committee-j001-test-…`). Nothing is pushed or merged, and the branch is kept. The runner then runs
+the command from that branch and the result is read as above.
 
 ### Verdict statuses
 

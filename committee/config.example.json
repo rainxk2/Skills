@@ -18,5 +18,22 @@
   "seats": { "c1": "opus", "c2": "astra" },
   "checkers": { "claude": "luna", "codex": "haiku" },
   "auditors": { "claude": "sol", "codex": "opus" },
-  "tester": "astra"
+  "tester": "astra",
+  "orchestration": {
+    "implementer": "astra",
+    "reviewerA": "opus",
+    "reviewerB": "sol",
+    "planCheckers": { "claude": "sol", "codex": "opus" },
+    "merger": "sonnet",
+    "crossReview": true,
+    "handoffCap": 5,
+    "parallel": 3,
+    "baseBranch": "main",
+    "mergeMethod": "squash",
+    "prLanguage": "english",
+    "humanizer": null,
+    "agentTimeout": "60m",
+    "checkTimeout": "15m",
+    "runsDir": null
+  }
 }

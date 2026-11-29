@@ -289,16 +289,24 @@ test("an auditor quote that keeps the line number still counts", () => {
   assert.match(read(dir, "verdict.md"), /1\. Supported/);
 });
 
-test("a needs-build test ends as a reason to write conditional", () => {
+test("a needs-build test is built and reviewed through Orchestration on a kept branch, then run", () => {
   const s = sandbox();
   const dir = start(s);
   assert.equal(s.run("round", "--dir", dir, "--round", "1").ok, true);
   write(path.join(dir, "verdict.md"), "---\nstatus: needs-evidence\nrounds: 1 of 5\ndecided-by: no movement. Split.\ntest: build a load harness\nif-true: A\nif-false: B\nsize: needs-build\nsize-reason: no harness exists\n---\n\n## Claims\n\n1. x (src/queue.js:1).\n");
   const r = s.run("finish", "--dir", dir);
-  assert.match(r.lines[0], /not connected to the Committee yet/);
-  assert.match(r.next, /status conditional/);
-  write(path.join(dir, "verdict.md"), "---\nstatus: conditional\nrounds: 1 of 5\ndecided-by: no movement. The test needs a harness.\n---\n\n## Claims\n\n1. x (src/queue.js:1).\n");
-  assert.equal(s.run("finish", "--dir", dir).ok, true);
+  assert.equal(r.ok, true, r.lines.join("\n"));
+  assert.match(r.lines[0], /Evidence run done. Result: true/);
+  const test = read(dir, "evidence-run", "test.md");
+  const branch = (/on branch (committee-j001-test-[0-9a-f]+)/.exec(test) || [])[1];
+  assert.ok(branch, test);
+  assert.match(read(dir, "evidence-run", "output.txt"), /\$ node harness\.js[\s\S]*lost messages: 0/);
+  // The branch is kept with the harness on it; the worktree and build folder are gone.
+  assert.equal(spawnSync("git", ["-C", s.repo, "show", `${branch}:harness.js`], { encoding: "utf8" }).status, 0);
+  assert.equal(spawnSync("git", ["-C", s.repo, "worktree", "list"], { encoding: "utf8" }).stdout.trim().split("\n").length, 1);
+  assert.ok(!existsSync(path.join(dir, "evidence-run", "build")));
+  const roles = s.calls().map((c) => c.role);
+  assert.ok(roles.includes("orchestration implementer") && roles.filter((x) => x === "orchestration reviewer").length === 2);
 });
 
 test("installer keeps an older committee skill unless told to replace it", () => {
