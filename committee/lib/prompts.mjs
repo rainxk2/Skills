@@ -4,25 +4,40 @@ import path from "node:path";
 
 const list = (lines) => lines.filter(Boolean).join("\n");
 
-export function memberPrompt({ seat, judgement, round, rulesPath, repo, docPath, cwd, handoffPath, bonus, testPath, outputPath }) {
+export function memberPrompt({ seat, judgement, round, rulesPath, repo, docPath, cwd, handoffPath, bonus, testPath, outputPath, research }) {
   return list([
     "Role: committee member",
     `You are committee member ${seat.toUpperCase()} in judgement ${judgement}, round ${round}.`,
     `- Your rules (read them first and follow them exactly; ignore any installed skill called committee-member): ${rulesPath}`,
+    ...(research ? researchLines(research) : []),
     "",
     `- Repository (read it, never edit it): ${repo}. Paths in the round document are relative to it.`,
     `- Round document (read it next): ${docPath}`,
-    `- Your working folder: ${cwd}. Write only here.`,
+    research ? `- Your round folder: ${cwd}. handoff.md and evidence.md go here.` : `- Your working folder: ${cwd}. Write only here.`,
     handoffPath
       ? `- Your seat's handoff from round ${round - 1}: ${handoffPath}. Items marked "Check: verified" were confirmed by a checker from another model family, so you can rely on them. Items marked "Check: failed" were not confirmed: do not rely on them unless you re-check them yourself.`
       : "- There is no handoff for you: start from the round document.",
     bonus ? `- This is the extra round after the evidence run. The test is in ${testPath} and its raw output in ${outputPath}.` : "",
     "",
-    `Write ${path.join(cwd, "handoff.md")} first. Your very last step is writing ${path.join(cwd, "evidence.md")}, in one go, once it is complete. Write nothing anywhere else. Do not reply with a summary: the files are the result.`,
+    `Write ${path.join(cwd, "handoff.md")} first. Your very last step is writing ${path.join(cwd, "evidence.md")}, in one go, once it is complete. ${research ? "Never write in the repository." : "Write nothing anywhere else."} Do not reply with a summary: the files are the result.`,
   ]);
 }
 
-export function checkerPrompt({ repo, handoffPath, items, answerPath }) {
+// The research-mode lines of a member's prompt. The fixed rules are in member.md; these are the
+// paths and commands for this judgement.
+function researchLines({ seat, work, judgementDir, expCommand, metricsPath, installedPath, browserProfile }) {
+  return [
+    "Mode: research. Follow the \"Research mode\" section of your rules; it replaces \"What you do\".",
+    `- Your seat's work folder, kept for the whole judgement: ${work}. Put code, saved pages (sources/) and anything you build here.`,
+    `- Judgement folder (cite saved files relative to it, like work/${seat}/sources/page.md): ${judgementDir}`,
+    `- Run every experiment whose result you cite through the runner, from any folder: ${expCommand} --name <short-name> -- <command>`,
+    metricsPath ? `- The methodologies to test, the metrics and the format are fixed in ${metricsPath}. Measure exactly those.` : "- No metrics are fixed yet: this round researches the topic and proposes them.",
+    `- Browse with the ego-browser skill, in the ego lite Profile named "${browserProfile}" only. If ego lite is not available, use your own web tools.`,
+    `- Anything you install outside your work folder: add one line to ${installedPath}.`,
+  ];
+}
+
+export function checkerPrompt({ repo, handoffPath, items, answerPath, research }) {
   return list([
     "Role: handoff checker",
     "You check research notes that a committee member wrote. You are not a member and you take no side.",
@@ -34,6 +49,9 @@ export function checkerPrompt({ repo, handoffPath, items, answerPath }) {
     ...items.map((it, i) => `${i + 1}. ${it.title}`),
     "",
     'For each item, decide whether what it says it found, or ruled out, is correct. Read whatever you need anywhere in the repository to confirm or refute it, including the code around the cited lines. For a "Ruled out" item, repeat the search its "How:" line describes. Judge only what the item claims: do not research new questions.',
+    research
+      ? `This is a research judgement. Web sources are saved copies of pages, and results are experiment outputs the runner recorded (files under ${research.judgementDir}/work/<seat>/runs/). Do not redo the research. For each item check: the cited saved copy or output really says what the item claims; a number matches the output exactly; the source is fit for the claim (official documentation or a primary source beats a forum post, and an old page may be out of date). Fail an item whose source does not support it, or whose source is too weak for what it claims, and say why. Also re-open a few of the cited URLs (the ones the most important items rest on) and compare the live page with the saved copy: fail an item when the live page clearly contradicts its saved copy, or when the saved copy is plainly not that page. A page you cannot reach, or one that changed since in ways that do not touch the claim, is no reason to fail. Only read pages: never sign in, submit a form, or post.`
+      : "",
     "Quote, word for word, the lines you relied on.",
     "",
     `Write your answer to ${answerPath} and nothing else, as JSON:`,

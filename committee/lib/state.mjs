@@ -72,6 +72,10 @@ export const roundDir = (dir, n) => path.join(dir, `round-${n}`);
 export const seatDir = (dir, n, seat) => path.join(roundDir(dir, n), seat);
 export const evidencePath = (dir, n, seat) => path.join(seatDir(dir, n, seat), "evidence.md");
 export const handoffPath = (dir, n, seat) => path.join(seatDir(dir, n, seat), "handoff.md");
+// Research mode: each seat keeps one work folder for the whole judgement, so code, saved pages and
+// experiment outputs carry from round to round like the handoff does.
+export const workDir = (dir, seat) => path.join(dir, "work", seat);
+export const ledgerPath = (dir) => path.join(dir, "runs.jsonl");
 
 export function roundState(run, n) {
   if (!run.rounds[n]) run.rounds[n] = { seats: { c1: { state: "pending", restarts: 0 }, c2: { state: "pending", restarts: 0 } }, checked: false, failures: { c1: 0, c2: 0 } };

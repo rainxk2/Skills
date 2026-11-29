@@ -46,11 +46,12 @@ does not know which model sits in which seat. Set `COMMITTEE_CONFIG` to use anot
 | Key             | Default            | What it does                                                                                             |
 | --------------- | ------------------ | -------------------------------------------------------------------------------------------------------- |
 | `launcher`      | `cli`              | `cli` runs `claude -p` and `codex exec` directly. `paseo` runs every agent as a Paseo agent.             |
-| `maxRounds`     | `5`                | Round limit, 3 to 10. The extra round after an evidence run does not count.                              |
+| `maxRounds`     | `5`                | Round limit for decisions, 3 to 10. The extra round after an evidence run does not count. Research mode has no round limit. |
 | `assumeGrowth`  | `true`             | Tiebreak for "how to build it" disputes. On: the option open to change wins unless clearly overbuilt, then the simpler. Off: the simpler wins. |
-| `memberTimeout` | `45m`              | How long one member, checker or auditor may run.                                                         |
+| `memberTimeout` | `45m`              | How long one member, checker or auditor may run. Research mode has no limit.                             |
 | `testTimeout`   | `10m`              | How long the evidence-run command may run.                                                               |
 | `judgementsDir` | `~/Documents/Committee` | Where judgements are written. `COMMITTEE_JUDGEMENTS` also sets it.                                  |
+| `browserProfiles` | `{"c1": "Committee Seat 1", "c2": "Committee Seat 2"}` | Research mode: the ego lite Profile each seat browses in, one per seat. Keep them signed out of every site. |
 | `models`        |                    | Every model you can use, by a short name. The roles below pick from it.                                  |
 | `seats.c1`, `seats.c2` |             | The two members. Use one Claude and one Codex model for independent views.                               |
 | `checkers.claude`, `checkers.codex` | | Checks a seat's handoff notes. `checkers.claude` checks the Claude seat, so it must be a Codex model, and the other way round. |
@@ -152,6 +153,72 @@ the command from that branch and the result is read as above.
 | `failed-procedural`    | The process broke (a member never finished, evidence changed, quotes failed). |
 | `stopped`              | You stopped it.                                                       |
 
+## Research mode
+
+For an open question instead of a plan: finding and comparing options, trying several
+methodologies, measuring which works best. The Arbiter picks it when you ask for research, and asks
+if it cannot tell. It keeps the two families, the checked handoffs, the word-for-word positions and
+the audit, and changes the rest:
+
+1. **Round 1 researches.** Both members read up on the topic, list the methodologies worth testing,
+   and each proposes metrics and a format (table, graph, ...) to compare them.
+2. **You choose the target.** The Arbiter stops after round 1 and suggests which metrics to target,
+   the values and why. Your answer goes into `metrics.md` with the methodologies and the format.
+   The runner refuses round 2 without it and stops the judgement if it changes later, so nobody
+   picks the metric that flatters their favourite after seeing results.
+3. **Later rounds measure and improve.** Members test against those metrics and try to beat the best
+   result so far. There is no round limit. The target can be several metrics (accuracy and F1, say):
+   it is reached when every one meets its value, and a round counts as improved when any one beats
+   its best so far. It stops as soon as the target is reached, or after 3 rounds
+   in a row with no improvement (the Arbiter reports each round with `--improved yes|no`, and the
+   runner refuses the next round after the third "no").
+4. **The report** has a Recommendation, how each methodology was tested, and the Performance
+   results in the fixed format, then the usual Claims and Audit. The runner adds an "Installed on
+   your PC" list and copies the report to `research-NNN-<title>/report.md` in the folder you
+   started the Committee from.
+
+What members may do, unattended: use a shell, the web and their skills, install anything (system
+wide too; each install outside the work folder is recorded for the report), and run experiments.
+They never edit the repository. Claude members get `acceptEdits` with Bash, PowerShell, WebFetch,
+WebSearch and Skill allowed; Codex members run with `danger-full-access`, which the network and
+system installs need. With the `paseo` launcher, give research seats a full-access `paseoMode`.
+
+How the checks still hold:
+
+- **Saved pages.** A member saves the text of every page it cites in `work/<seat>/sources/` and
+  cites that file beside the URL. A URL without its saved copy fails the handoff check.
+- **Experiment outputs.** Members run experiments through `committee.mjs exp`, which runs the
+  command and itself writes the command, exit code and output to `work/<seat>/runs/NNN-<name>.txt`,
+  with a fingerprint in `runs.jsonl`. A cited output the runner did not record, or one edited after
+  it, fails. This catches typed or edited results; it is not a lock, since members have full
+  access. A Lean proof counts when its run shows exit code 0.
+- **Checkers** do not redo the research. They read the saved copies and outputs and check that each
+  says what the note claims, that numbers match exactly, and that the source is good enough for the
+  claim. They also re-open a few of the most important cited URLs and fail a note whose live page
+  clearly contradicts its saved copy. They read pages only (Claude checkers get WebFetch, Codex
+  checkers get network access in their sandbox) and still have no shell.
+
+**No time limit.** Research members, checkers, auditors and `exp` runs have no time limit, because
+experiments can take hours. `round --timeout` and `exp --timeout` still set one when you want it.
+`memberTimeout` applies to decision judgements only.
+
+### Browsing with ego lite
+
+Members browse with [ego lite](https://github.com/citrolabs/ego-lite) through its `ego-browser`
+skill. Set it up once:
+
+1. Install ego lite. When it asks whether to import your Chrome data, say no.
+2. Create two Profiles, `Committee Seat 1` and `Committee Seat 2` (or the names in
+   `browserProfiles`), and never sign in to anything in them. ego lite's Spaces are not separate
+   logins, so separate Profiles are what keep members away from your accounts and from each other.
+3. The app adds the `ego-browser` skill to the usual skills folders. A seat that runs from its own
+   `home` (for example `~/.claude-school`) needs it there too: `npx skills add citrolabs/ego-lite`
+   with that home set.
+
+Members only read and browse: they never sign in, submit forms, post, buy or change settings,
+because the browsing still comes from your connection. Without ego lite, members fall back to their
+own web tools under the same rules.
+
 ## Files
 
 ```text
@@ -167,6 +234,18 @@ the command from that branch and the result is read as above.
   run.json                    runner state; deleted when the judgement finishes cleanly
 ```
 
+A research judgement also has:
+
+```text
+  metrics.md                  the methodologies, metrics and format, fixed before round 2
+  work/c1/sources/            pages C1 saved and cited
+  work/c1/runs/001-<name>.txt experiment outputs written by the runner
+  work/c1/...                 C1's code and anything it built; kept for every round
+  runs.jsonl                  fingerprints of every recorded output
+  installed.md                what members installed outside their work folders
+  figures/                    graphs the Arbiter copied into the report
+```
+
 `run.json` is kept when a judgement fails or is stopped, so you can see where it ended. Agent logs
 go to your temp folder under `committee-logs/`.
 
@@ -176,11 +255,13 @@ The Arbiter calls these; you can too. Every answer ends with a `next:` line. Add
 machine-readable output.
 
 ```sh
-node committee.mjs new    --repo <path> --arbiter claude|codex [--title <text>]
+node committee.mjs new    --repo <path> --arbiter claude|codex [--title <text>] [--mode research] [--out <folder>]
+node committee.mjs round  --dir <judgement folder> --round N --improved yes|no   (research, from round 3)
 node committee.mjs round  --dir <judgement folder> [--round N] [--timeout 90m]
 node committee.mjs finish --dir <judgement folder>
 node committee.mjs status --dir <judgement folder>
 node committee.mjs stop   --dir <judgement folder>
+node committee.mjs exp    --dir <judgement folder> --seat c1|c2 --name <slug> [--timeout 30m] [--cwd <folder>] -- <command>
 ```
 
 ## Tests

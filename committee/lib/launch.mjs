@@ -78,13 +78,20 @@ function rulePath(dir) {
 }
 
 // Permission profiles. "analyst" reads anything and writes only its own working folder; "tester"
-// works inside a throwaway git worktree and may run commands there.
+// works inside a throwaway git worktree and may run commands there; "researcher" (research-mode
+// members) runs unattended with a shell, the web and its skills, and may install software.
 function cliArgs(spec, { profile, cwd, addDirs }) {
   if (spec.family === "claude") {
     const args = ["-p", "--model", spec.model, "--no-session-persistence"];
     if (spec.effort) args.push("--effort", spec.effort);
     if (profile === "tester") {
       args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash", "PowerShell");
+    } else if (profile === "web-checker") {
+      // A research checker reads like an analyst and may also re-open cited pages.
+      args.push("--permission-mode", "dontAsk", "--allowedTools", "Read", "Grep", "Glob", "WebFetch", "Edit(./**)", `Edit(/${rulePath(cwd)}/**)`);
+    } else if (profile === "researcher") {
+      // Skill lets it use the ego-browser skill; nobody is there to answer a permission prompt.
+      args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash", "PowerShell", "WebFetch", "WebSearch", "Skill");
     } else {
       args.push(
         "--permission-mode", "dontAsk",
@@ -95,8 +102,12 @@ function cliArgs(spec, { profile, cwd, addDirs }) {
     for (const d of addDirs) args.push("--add-dir", d);
     return [...args, ...(spec.args || [])];
   }
-  const args = ["exec", "--skip-git-repo-check", "-m", spec.model, "-s", "workspace-write", "-C", cwd];
+  // A researcher needs the network and may install software system-wide, which the
+  // workspace-write sandbox blocks.
+  const sandbox = profile === "researcher" ? "danger-full-access" : "workspace-write";
+  const args = ["exec", "--skip-git-repo-check", "-m", spec.model, "-s", sandbox, "-C", cwd];
   if (spec.effort) args.push("-c", `model_reasoning_effort=${spec.effort}`);
+  if (profile === "web-checker") args.push("-c", "sandbox_workspace_write.network_access=true");
   // "fast" is the tier name every Codex version accepts (newer ones send it as "priority"). The
   // feature switch is on by default, but a user config can turn it off, which would drop the tier.
   if (spec.fast) args.push("-c", "service_tier=fast", "-c", "features.fast_mode=true");
@@ -129,7 +140,8 @@ function startProcess(cmd, args, { cwd, env, stdin, logFile }) {
 function waitExit(child, log, timeoutMs) {
   return new Promise((resolve) => {
     let timedOut = false;
-    const timer = setTimeout(() => {
+    // null = no time limit (research mode). setTimeout cannot take Infinity: it would fire at once.
+    const timer = timeoutMs == null ? null : setTimeout(() => {
       timedOut = true;
       killTree(child.pid);
     }, timeoutMs);
@@ -163,11 +175,12 @@ async function runPaseo(spec, opts) {
   const args = ["run", "--json", "--provider", `${provider}/${spec.model}`, "--cwd", opts.cwd, "--title", opts.title, "--label", `committee=${opts.label}`];
   if (spec.effort) args.push("--thinking", spec.effort);
   if (spec.paseoMode) args.push("--mode", spec.paseoMode);
-  args.push("--wait-timeout", `${Math.ceil(opts.timeoutMs / 1000)}s`, `Read ${promptFile} and do exactly what it says.`);
+  if (opts.timeoutMs != null) args.push("--wait-timeout", `${Math.ceil(opts.timeoutMs / 1000)}s`);
+  args.push(`Read ${promptFile} and do exactly what it says.`);
   const { child, log } = startProcess(binary("paseo", opts.env), args, { cwd: opts.cwd, env: agentEnv(spec, opts.env), logFile: opts.logFile });
   let out = "";
   child.stdout.on("data", (d) => (out += d));
-  const ended = await waitExit(child, log, opts.timeoutMs + 60000);
+  const ended = await waitExit(child, log, opts.timeoutMs == null ? null : opts.timeoutMs + 60000);
   rmSync(promptFile, { force: true });
   const id = (/"agentId"\s*:\s*"([^"]+)"/.exec(out) || [])[1];
   if (id) {

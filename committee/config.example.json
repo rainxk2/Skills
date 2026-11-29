@@ -5,6 +5,7 @@
   "memberTimeout": "45m",
   "testTimeout": "10m",
   "judgementsDir": null,
+  "browserProfiles": { "c1": "Committee Seat 1", "c2": "Committee Seat 2" },
   "models": {
     "astra": { "family": "codex", "model": "gpt-6.2-astra", "effort": "high", "fast": true, "auth": "subscription" },
     "sol": { "family": "codex", "model": "gpt-6.2-sol", "effort": "high", "fast": true, "auth": "subscription" },

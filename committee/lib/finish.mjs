@@ -23,7 +23,9 @@ function readJson(file) {
 async function ask(spec, cfg, opts, answerPath, valid) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     rmSync(answerPath, { force: true });
-    await runAgent(spec, { ...opts, launcher: cfg.launcher, name: `${opts.name}-a${attempt}`, timeoutMs: parseDuration(cfg.memberTimeout) });
+    // opts.timeoutMs null = no limit (research mode); left out, the configured member limit.
+    const timeoutMs = opts.timeoutMs !== undefined ? opts.timeoutMs : parseDuration(cfg.memberTimeout);
+    await runAgent(spec, { ...opts, launcher: cfg.launcher, name: `${opts.name}-a${attempt}`, timeoutMs });
     const answer = readJson(answerPath);
     if (answer && valid(answer)) {
       rmSync(answerPath, { force: true });
@@ -222,6 +224,7 @@ export async function audit({ dir, run, cfg, body, env }) {
           cwd: tmp,
           prompt: auditorPrompt({ claim: c.text, excerptsPath, answerPath }),
           env,
+          ...(run.mode === "research" ? { timeoutMs: null } : {}),
         },
         answerPath,
         (a) => Object.keys(WORD).includes(a.supported),

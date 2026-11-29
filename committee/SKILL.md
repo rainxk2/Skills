@@ -3,7 +3,9 @@ name: committee
 description: >-
   Judge a plan or a technical question with two fresh, independent members per round, cross-family
   checks of their notes, verbatim positions, an optional evidence run, and a per-claim audit of
-  the verdict. Analysis only: nothing in the repository is changed.
+  the verdict. Research mode instead investigates an open question: members browse, run
+  experiments on this computer, and the result is a research report with a recommendation and
+  measured performance. Nothing in the repository is changed.
 user-invocable: true
 ---
 
@@ -27,6 +29,14 @@ Rules that hold the whole time:
 - Never edit the repository, and never ask a member to. The committee judges a plan; it does not
   build one.
 - Never read a member's handoff. You judge only from the evidence files.
+
+## 0. Decision or research
+
+There are two modes. Sections 1 to 7 describe a **decision**: the user has a plan or a question
+about a repository and wants it judged. Use **research** mode (section 8) when the user asks for
+research, or wants an open question investigated: finding and comparing options, trying several
+methodologies, measuring which one works best. If you cannot tell which the user wants, ask with
+your other questions.
 
 ## 1. Ask, then start
 
@@ -214,6 +224,73 @@ not reopen the question. If the result was `unclear`, or the evidence run failed
 A `needs-build` test goes through Orchestration's Implementer and two reviewers on a branch of its
 own, which is kept and never merged; then the runner runs it the same way. If that build cannot pass
 review, `finish` tells you so; rewrite the verdict as `conditional`, naming the test.
+
+## 8. Research mode
+
+Research mode keeps everything above (two fresh members per round, checked handoffs, word-for-word
+positions, the audit) and changes what the members do and what you write at the end. Members
+browse the web, install what they need and run experiments on this computer, unattended. You
+still never research or run anything yourself.
+
+1. **Ask, then start.** Ask your questions as in section 1, then start with `--mode research`.
+   `--repo` is optional: give it when the question is about a folder, otherwise leave it out. The
+   report is copied at the end to the folder you run `new` from, so run it from the folder the user
+   started you in.
+
+   ```text
+   node <skill>/committee.mjs new --mode research --arbiter claude --title "<short title>"
+   ```
+
+   Research mode has **no round limit**.
+
+2. **Round 1 researches.** Write `round-1/document.md`: the question in your own words, the user's
+   answers as facts, and what round 1 must deliver: what is known about the topic, the
+   methodologies worth testing, and a proposal for the metrics that would show which one is best
+   and the format to compare them in (a table, a graph, ...), each with its reason. The
+   `## Evidence` list is optional; when you give one, it works as in section 2.
+3. **Ask the user for the target.** After round 1, stop and ask the user. From the members'
+   proposals, suggest the metrics to target, a target value for each (for example "accuracy at
+   least 90%"; there can be several, such as accuracy and F1), and why. Wait for the answer; the user decides. Then write `metrics.md` in the
+   judgement folder: the methodologies to test, each metric and exactly how it is measured, the
+   target the user chose, and the format of the Performance section. The runner refuses round 2
+   without it, and stops the judgement if it changes once round 2 has started.
+4. **Later rounds measure and improve.** From round 2, the members test the methodologies against
+   `metrics.md` (they are given its path) and try to reach the target. After every round, compare
+   the results with the target and with the best result so far, from either member:
+   - The target can be several metrics (for example accuracy and F1). It is **reached** only when
+     every target metric meets its value. A round **improved** when any target metric beat its
+     best value so far.
+   - **Target reached:** stop right away and write the report.
+   - **Not yet:** write the next document. Give the best result so far and how it was reached
+     (quote the member's words), and ask both members to beat it. Position A/B are optional in
+     research rounds; use them when the members genuinely disagree (a different recommendation, or
+     results that contradict each other), and then the round 3 questions apply as usual.
+   - Start each round from round 3 with `--improved yes` if the round before beat the best result
+     so far, or `--improved no` if it did not. After **3 rounds in a row** with no improvement, the
+     runner refuses the next round: stop and write the report with the best result reached.
+
+   There is no `needs-evidence` in research mode: when a test would settle something, ask for it in
+   the next round, because the members can run it themselves. Research rounds have no time limit,
+   so a round can run for hours: let it run.
+5. **The report.** Write `verdict.md` with the same block of fields (status `converged`,
+   `no-real-disagreement`, `conditional`, `failed-procedural` or `stopped`; `rounds:` is just the
+   number of rounds run), plus `target: reached` or `target: not reached`. If it was not reached,
+   say so in the Recommendation and give the best result reached. Then these sections in this
+   order:
+   - `## Recommendation`: what to use, and when another option would be the better choice.
+   - `## Methodologies tested`: each methodology and how it was tested, so it could be repeated.
+   - `## Performance`: the results in the format `metrics.md` fixed. Every number must come from
+     an experiment output (`work/<seat>/runs/...`) and appear in a claim that cites it. When a
+     member made a graph image, copy it into `figures/` in the judgement folder and link it as
+     `figures/<name>.png`.
+   - `## Claims`, as in section 6. Cite the run outputs and the saved pages (`work/<seat>/sources/...`)
+     the members cited.
+
+   Do not write an "Installed on your PC" section: the runner adds it from what the members
+   recorded. Run `finish`. It audits every claim, then copies the report to
+   `research-NNN-<title>/report.md` in the folder you started from, with `figures/` beside it. Tell
+   the user where it is, what it recommends, anything installed on their computer, and any claim
+   the audit did not mark "Supported".
 
 ## When something fails
 
