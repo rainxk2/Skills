@@ -45,6 +45,27 @@ function checkAgent(spec, where, errors) {
   if (spec.args !== undefined && !(Array.isArray(spec.args) && spec.args.every((a) => typeof a === "string"))) errors.push(`${where}.args must be a list of strings`);
 }
 
+// A role names a model three ways: its short name ("sol"); the short name with this role's own
+// reasoning and Fast ({ "use": "sol", "effort": "medium", "fast": false }), so two roles on one model
+// can differ; or a whole model written inline. Returns the model for the role, or null.
+export function resolveRole(ref, models, where, errors) {
+  if (typeof ref === "string" || (ref && typeof ref === "object" && typeof ref.use === "string")) {
+    const name = typeof ref === "string" ? ref : ref.use;
+    if (!models[name]) {
+      errors.push(`${where} names "${name}", which is not in models (${Object.keys(models).join(", ") || "none listed"})`);
+      return null;
+    }
+    const spec = { ...models[name], name };
+    if (typeof ref === "object") {
+      if (ref.effort !== undefined) spec.effort = ref.effort || undefined;
+      if (ref.fast !== undefined) spec.fast = ref.fast;
+      if (spec.effort === undefined) delete spec.effort;
+    }
+    return spec;
+  }
+  return ref && typeof ref === "object" ? { ...ref } : ref;
+}
+
 // Returns { ok: true, config } or { ok: false, errors: [...] }. Defaults are filled in.
 export function loadConfig(env = process.env) {
   const file = configPath(env);
@@ -76,11 +97,7 @@ export function loadConfig(env = process.env) {
   // Roles name a model from `models` ("seats": { "c1": "opus" }) or give one inline.
   const models = config.models && typeof config.models === "object" && !Array.isArray(config.models) ? config.models : {};
   for (const [name, spec] of Object.entries(models)) checkAgent(spec, `models.${name}`, errors);
-  const pick = (ref, where) => {
-    if (typeof ref !== "string") return ref;
-    if (!models[ref]) errors.push(`${where} names "${ref}", which is not in models (${Object.keys(models).join(", ") || "none listed"})`);
-    return models[ref] ? { ...models[ref] } : null;
-  };
+  const pick = (ref, where) => resolveRole(ref, models, where, errors);
   const roles = [];
   config.seats = { ...(config.seats || {}) };
   for (const key of ["c1", "c2"]) {

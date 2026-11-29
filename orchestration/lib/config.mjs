@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { FAMILIES, expandHome, loadConfig, parseDuration } from "../../committee/lib/config.mjs";
+import { FAMILIES, expandHome, loadConfig, parseDuration, resolveRole } from "../../committee/lib/config.mjs";
 
 export { FAMILIES, parseDuration };
 
@@ -34,12 +34,11 @@ export function loadOrchestration(env = process.env) {
   const errors = [];
   const models = config.models || {};
   const pick = (ref, where) => {
-    if (ref && typeof ref === "object") return { ...ref };
-    if (typeof ref !== "string" || !models[ref]) {
+    if (ref === undefined || ref === null || ref === "") {
       errors.push(`orchestration.${where} must name a model from models (${Object.keys(models).join(", ") || "none listed"})`);
       return null;
     }
-    return { ...models[ref], name: ref };
+    return resolveRole(ref, models, `orchestration.${where}`, errors);
   };
   for (const role of ROLES) orch[role] = pick(raw[role], role);
   // One plan checker, any family; picking a model never blocks.

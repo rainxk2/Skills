@@ -53,6 +53,7 @@ does not know which model sits in which seat. Set `COMMITTEE_CONFIG` to use anot
 | `judgementsDir` | `~/Documents/Committee` | Where judgements are written. `COMMITTEE_JUDGEMENTS` also sets it.                                  |
 | `browserProfiles` | `{"c1": "Committee Seat 1", "c2": "Committee Seat 2"}` | Research mode: the ego lite Profile each seat browses in, one per seat. Keep them signed out of every site. |
 | `models`        |                    | Every model you can use, by a short name. The roles below pick from it. `cost` (optional) is a relative price: the settings screen lists models from most to least expensive. |
+| (any role)      |                    | A model's short name (`"sol"`), or `{ "use": "sol", "effort": "medium", "fast": false }` to give this role its own reasoning and Fast. Two roles on one model never share these. |
 | `seats.c1`, `seats.c2` |             | The two members. Any models; two families tend to give more independent views.                           |
 | `checker`       |                    | Checks each seat's handoff notes, and reads the evidence-run output. Any model.                         |
 | `auditor`       |                    | Audits the verdict. Any model; use a strong one. A model from another company than the Arbiter tends to catch more, but nothing requires it. |
