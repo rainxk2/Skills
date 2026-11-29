@@ -41,10 +41,8 @@ export function loadOrchestration(env = process.env) {
     return resolveRole(ref, models, `orchestration.${where}`, errors);
   };
   for (const role of ROLES) orch[role] = pick(raw[role], role);
-  // One plan checker, any family; picking a model never blocks.
-  // COMPAT(per-family-roles): old configs had planCheckers keyed by lead family; remove after 2027-03-01.
-  const old = raw.planCheckers && typeof raw.planCheckers === "object" ? raw.planCheckers.claude ?? raw.planCheckers.codex : undefined;
-  orch.planChecker = pick(raw.planChecker ?? old, "planChecker");
+  // The plan checker was removed: an older config may still name one, and it is ignored.
+  delete orch.planChecker;
   delete orch.planCheckers;
   if (typeof orch.crossReview !== "boolean") errors.push("orchestration.crossReview must be true or false");
   if (!Number.isInteger(orch.handoffCap) || orch.handoffCap < 1 || orch.handoffCap > 20) errors.push("orchestration.handoffCap must be a whole number from 1 to 20");

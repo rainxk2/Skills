@@ -4,7 +4,6 @@
 // answer with one `next:` line.
 //
 //   node orchestrate.mjs new    --repo <path> --lead claude|codex --title <text> [--base <branch>]
-//   node orchestrate.mjs plan   --dir <run folder>
 //   node orchestrate.mjs build  --dir <run folder> [--retry T001,T002]
 //   node orchestrate.mjs finish --dir <run folder>
 //   node orchestrate.mjs status --dir <run folder>
@@ -15,13 +14,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { quoteIsReal } from "../committee/lib/checks.mjs";
-import { killAll, killTree, runAgent, trackStarts } from "../committee/lib/launch.mjs";
+import { killAll, killTree, trackStarts } from "../committee/lib/launch.mjs";
 import { alive } from "../committee/lib/state.mjs";
-import { FAMILIES, loadOrchestration, parseDuration, runsRoot } from "./lib/config.mjs";
+import { FAMILIES, loadOrchestration, runsRoot } from "./lib/config.mjs";
 import { gh, git } from "./lib/git.mjs";
-import { checkPlan, parsePlan, planHash } from "./lib/plan.mjs";
-import { planCheckerPrompt } from "./lib/prompts.mjs";
+import { checkPlan, parsePlan } from "./lib/plan.mjs";
 import { reportDir, runAll, taskDir } from "./lib/task.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -139,88 +136,14 @@ function cmdNew() {
   const { n, dir } = createRunDir(path.join(runsRoot(s.orch), path.basename(top.out)));
   const d = new Date();
   const prefix = `orch-${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${slug}`;
-  const run = { version: 1, run: n, repo: top.out, lead, title, base, prefix, tasks: {}, planCheck: null, created: d.toISOString() };
+  const run = { version: 1, run: n, repo: top.out, lead, title, base, prefix, tasks: {}, created: d.toISOString() };
   saveRun(dir, run);
   return answer(
     true,
     [`Run ${n} created: ${dir}`, `PRs go into ${base}. Branches are named ${prefix}/T001 and so on.`],
-    `write ${path.join(dir, "request.md")} (what the user asked for, in their words, and their answers to your questions) and ${path.join(dir, "plan.md")} (the tasks, in the format the skill describes). Then run: ${cmdLine("plan", dir)}`,
+    `write ${path.join(dir, "request.md")} (what the user asked for, in their words, and their answers to your questions) and ${path.join(dir, "plan.md")} (the tasks, in the format the skill describes). Then run: ${cmdLine("build", dir)}`,
     { dir, run: n, base, prefix },
   );
-}
-
-// ---- plan -------------------------------------------------------------------------------------
-
-async function cmdPlan() {
-  const s = settings();
-  if (!s) return;
-  const { dir, run } = getRun();
-  if (!dir) return;
-  const requestPath = path.join(dir, "request.md");
-  const planPath = path.join(dir, "plan.md");
-  if (!(readIf(requestPath) || "").trim()) return answer(false, [`${requestPath} is missing or empty.`], "write it first: the user's request in their words, and their answers.");
-  const text = readIf(planPath);
-  if (!(text || "").trim()) return answer(false, [`${planPath} is missing or empty.`], "write the plan first.");
-  const plan = parsePlan(text);
-  const finished = Object.entries(run.tasks).filter(([, t]) => t.state === "merged").map(([id]) => id);
-  const problems = checkPlan(plan, { taken: finished });
-  if (problems.length) return answer(false, ["plan.md has problems:", ...problems.map((p) => `- ${p}`)], `fix plan.md, then run: ${cmdLine("plan", dir)}`);
-  const locked = lock(dir, run, "plan");
-  if (locked) return answer(false, [`plan did not start: ${locked}.`], "wait for it to finish.");
-  trackStarts((pid) => {
-    run.agents = [...(run.agents || []), pid];
-    saveRun(dir, run);
-  });
-  try {
-    const cwd = path.join(dir, ".plan-check");
-    mkdirSync(cwd, { recursive: true });
-    const answerPath = path.join(cwd, "answer.json");
-    let reply = null;
-    for (let attempt = 0; attempt < 2 && !reply; attempt += 1) {
-      rmSync(answerPath, { force: true });
-      await runAgent(s.orch.planChecker, {
-        launcher: s.config.launcher,
-        name: `orch${run.run}-plan-check-${attempt}`,
-        title: `Orchestration ${pad(run.run)} plan check`,
-        label: `orch-${pad(run.run)}`,
-        cwd,
-        addDirs: [run.repo, dir],
-        prompt: planCheckerPrompt({ repo: run.repo, requestPath, planPath, answerPath }),
-        timeoutMs: parseDuration(s.orch.agentTimeout),
-      });
-      try {
-        const parsed = JSON.parse(readFileSync(answerPath, "utf8").replace(/^﻿/, ""));
-        if (typeof parsed.ok === "boolean" && Array.isArray(parsed.issues)) reply = parsed;
-      } catch {
-        /* missing or not JSON: once more */
-      }
-    }
-    rmSync(cwd, { recursive: true, force: true });
-    if (!reply) return answer(false, ["The plan checker gave no usable answer, twice."], `run: ${cmdLine("plan", dir)} again; if it fails again, tell the user.`);
-    // An issue counts only when the line it quotes is really in the plan.
-    const issues = reply.issues.map((i) => ({ task: String(i.task || ""), problem: String(i.problem || "").trim(), quote: String(i.quote || ""), real: quoteIsReal(i.quote, [text]) }));
-    const counted = issues.filter((i) => i.real && i.problem);
-    const md = [
-      "# Plan check",
-      "",
-      `Plan version ${planHash(text)}. Checked by a fresh plan checker.`,
-      "",
-      counted.length ? counted.map((i, k) => `${k + 1}. ${i.task}: ${i.problem}\n   > ${i.quote.trim()}`).join("\n") : "No issues: every task's checks would catch a wrong result.",
-      issues.length > counted.length ? `\n${issues.length - counted.length} issue(s) left out because the plan line they quoted was not found.` : "",
-      "",
-    ].join("\n");
-    writeFileSync(path.join(dir, "plan-check.md"), md);
-    run.planCheck = { hash: planHash(text), issues: counted.length };
-    saveRun(dir, run);
-    return answer(
-      true,
-      [`Plan check: ${counted.length ? `${counted.length} issue(s)` : "no issues"}. See ${path.join(dir, "plan-check.md")}.`],
-      counted.length ? `read plan-check.md. Fix the plan where the checker is right and run: ${cmdLine("plan", dir)}. When you are satisfied, run: ${cmdLine("build", dir)}` : `run: ${cmdLine("build", dir)}`,
-      { issues: counted.length },
-    );
-  } finally {
-    unlock(dir, run);
-  }
 }
 
 // ---- build ------------------------------------------------------------------------------------
@@ -231,9 +154,15 @@ async function cmdBuild() {
   const { dir, run } = getRun();
   if (!dir) return;
   if (run.stopped) return answer(false, ["This run was stopped."], `run: ${cmdLine("finish", dir)}`);
-  const text = readIf(path.join(dir, "plan.md")) || "";
+  const requestPath = path.join(dir, "request.md");
+  const planPath = path.join(dir, "plan.md");
+  if (!(readIf(requestPath) || "").trim()) return answer(false, [`${requestPath} is missing or empty.`], "write it first: the user's request in their words, and their answers.");
+  const text = readIf(planPath) || "";
+  if (!text.trim()) return answer(false, [`${planPath} is missing or empty.`], "write the plan first.");
   const plan = parsePlan(text);
-  if (!run.planCheck || run.planCheck.hash !== planHash(text)) return answer(false, ["plan.md changed since it was last checked, or was never checked."], `run: ${cmdLine("plan", dir)}`);
+  const finished = Object.entries(run.tasks).filter(([, t]) => t.state === "merged").map(([id]) => id);
+  const problems = checkPlan(plan, { taken: finished });
+  if (problems.length) return answer(false, ["plan.md has problems:", ...problems.map((p) => `- ${p}`)], `fix plan.md, then run: ${cmdLine("build", dir)}`);
   const retry = (opt("retry") || "").split(",").map((x) => x.trim().toUpperCase()).filter(Boolean);
   for (const t of plan.tasks) {
     const st = run.tasks[t.id];
@@ -374,7 +303,6 @@ function cmdStatus() {
   if (!dir) return;
   const plan = parsePlan(readIf(path.join(dir, "plan.md")) || "");
   const lines = [`Run ${run.run}${run.title ? ` (${run.title})` : ""}, PRs into ${run.base}.`, ...summary(dir, run, plan)];
-  if (!run.planCheck) lines.push("The plan has not been checked yet.");
   if (run.lock) lines.push(`Running now: ${run.lock.command}.`);
   return answer(true, lines, run.lock ? "wait for the running command." : run.stopped ? `run: ${cmdLine("finish", dir)}` : finishNext(dir, run));
 }
@@ -408,7 +336,7 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
   });
 }
 
-const commands = { new: cmdNew, plan: cmdPlan, build: cmdBuild, finish: cmdFinish, status: cmdStatus, stop: cmdStop };
+const commands = { new: cmdNew, build: cmdBuild, finish: cmdFinish, status: cmdStatus, stop: cmdStop };
 if (!commands[command]) {
   process.stdout.write(readFileSync(SELF, "utf8").split("\n").slice(1, 14).map((l) => l.replace(/^\/\/ ?/, "")).join("\n") + "\n");
   process.exitCode = 2;

@@ -9,24 +9,6 @@ export const REPORT_RULES = {
   video: "a short screen recording (.webm or .mp4) of the changed behaviour, referenced from report.md",
 };
 
-export function planCheckerPrompt({ repo, requestPath, planPath, answerPath }) {
-  return list([
-    "Role: plan checker",
-    "A lead wrote a plan to build what a user asked for. You check, before anything is built, that each task's checks would really catch a wrong result. You take no part in the work.",
-    "",
-    `- Repository (read it, never edit it): ${repo}`,
-    `- What the user asked for: ${requestPath}`,
-    `- The plan: ${planPath}`,
-    "",
-    "For every task, ask: if the task were done wrong or only half done, would at least one of its `- check:` lines fail? Also flag a task whose goal misses part of the request, files that are clearly wrong, and two tasks that would collide. Do not redesign the plan and do not suggest style changes.",
-    "Each issue must quote, word for word, the line of the plan it is about.",
-    "",
-    `Write your answer to ${answerPath} and nothing else, as JSON:`,
-    '{"ok":false,"issues":[{"task":"T001","problem":"one or two sentences","quote":"<exact text from plan.md>"}]}',
-    'Use {"ok":true,"issues":[]} when nothing needs fixing.',
-  ]);
-}
-
 export function implementerPrompt({ task, briefPath, worktree, notesPath }) {
   return list([
     "Role: orchestration implementer",

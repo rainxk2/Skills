@@ -21,13 +21,6 @@ const git = (cwd, ...a) => spawnSync("git", ["-C", cwd, ...a], { encoding: "utf8
 const has = (key, value) => Array.isArray(scenario[key]) ? scenario[key].includes(value) : false;
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-if (role === "plan checker") {
-  log();
-  const answerPath = grab(/Write your answer to (.*?) and nothing else/);
-  writeFileSync(answerPath, JSON.stringify(scenario.planIssues ? { ok: false, issues: scenario.planIssues } : { ok: true, issues: [] }));
-  process.exit(0);
-}
-
 if (role === "orchestration implementer") {
   const wt = grab(/Your worktree: (.*?)\. Work only/);
   const notes = grab(/Your notes file: (.*)$/m);

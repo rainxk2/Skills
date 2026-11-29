@@ -2,8 +2,7 @@
 
 Builds a decided plan as separate pull requests. You give it a Committee verdict, a plan or plain
 words. The chat you start it from (the **lead**) reads the code, splits the work into tasks and
-writes each task's checks. A fresh plan checker checks those checks before anything is
-built. Then, for each task:
+writes each task's checks. Then, for each task:
 
 1. the **Implementer** builds it on its own branch, and the runner runs the checks itself,
 2. **Reviewer A** fixes until it finds nothing left,
@@ -39,7 +38,6 @@ The `orchestration` section of `~/.committee/config.json` (edited from the setti
 | Setting | Means |
 | --- | --- |
 | `implementer`, `reviewerA`, `reviewerB`, `merger` | A model from `models`. Any family: picking a model never blocks. |
-| `planChecker` | Who checks the plan. Any model. |
 | `crossReview` | `false` lets Reviewer A decide alone. Default `true`. |
 | `handoffCap` | How many times work may pass between the reviewers before the task stops. |
 | `parallel` | How many tasks may build at once. |
@@ -50,7 +48,7 @@ The `orchestration` section of `~/.committee/config.json` (edited from the setti
 
 ## Files
 
-A run lives in `Documents/Orchestration/<repo>/run-NNN/`: `request.md`, `plan.md`, `plan-check.md`,
+A run lives in `Documents/Orchestration/<repo>/run-NNN/`: `request.md`, `plan.md`,
 a folder per task while it runs, and at the end `outcome.md` and `report/`. Merged tasks keep only
 their report until the final report is built; failed tasks keep their worktree and notes.
 
