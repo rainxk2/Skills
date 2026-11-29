@@ -24,6 +24,9 @@ Rules that hold the whole time:
   Loop; research mode does not.
 - Never start agents with your own sub-agent tools. Only the runners start agents.
 - Never open `~/.committee/config.json`.
+- The committee skill's "Project memory" section holds for you too. The Loop is unattended after
+  the first judgement starts, so a change that goes against an earlier memory entry is recorded with
+  `--unattended` and named in your end summary.
 - Ask the user questions only before the first judgement. After that the Loop runs unattended:
   nobody answers, so decide with what you have.
 

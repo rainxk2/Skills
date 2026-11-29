@@ -30,6 +30,22 @@ import { buildOutput, environmentPath, environmentSection, factCheck, findBrowse
 import { acquire, alive, createJudgementDir, deleteRun, evidencePath, handoffPath, lastCompleteRound, ledgerPath, loadRun, pad, release, roundDir, roundState, saveRun, seatDir, workDir } from "./lib/state.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
+
+// The repo's project memory: a judgement keeps its line in Ongoing work while it runs. A memory that
+// cannot be written never stops the judgement.
+const memory = await import(new URL("../project-memory/lib/store.mjs", import.meta.url).href).catch(() => null);
+function trackWork(dir, run, text) {
+  if (!memory) return;
+  const repo = memory.repoRoot(run.repo);
+  if (!repo) return;
+  const who = memory.byLabel("arbiter", `judgement-${pad(run.judgement)}`);
+  memory.update(repo, (m) => (text === null ? memory.endWork(m, dir) : memory.work(m, dir, text, who))).catch((e) => console.error(`project memory: ${e.message}`));
+}
+// A finished judgement comes off Ongoing work.
+function finishedRun(dir, run) {
+  trackWork(dir, run, null);
+  deleteRun(dir);
+}
 const MEMBER_RULES = path.join(path.dirname(SELF), "member.md");
 const SEATS = ["c1", "c2"];
 const RETRIES = 3;
@@ -166,6 +182,7 @@ function cmdNew() {
     for (const seat of SEATS) mkdirSync(path.join(workDir(dir, seat), "sources"), { recursive: true });
     saveRun(dir, run);
     startWatching(dir, run);
+    trackWork(dir, run, `Committee research ${n}${run.title ? `: ${run.title}` : ""}.`);
     return answer(
       true,
       [
@@ -179,6 +196,7 @@ function cmdNew() {
   }
   saveRun(dir, run);
   startWatching(dir, run);
+  trackWork(dir, run, `Committee judgement ${n}${run.title ? `: ${run.title}` : ""}.`);
   const growth = cfg.assumeGrowth
     ? "on: in a dispute about how to build something, the option that stays open to change wins unless it is clearly overbuilt; then the simpler one"
     : "off: in a dispute about how to build something, the simpler option wins";
@@ -596,8 +614,11 @@ async function cmdFinish() {
     }
     fields.done = "true";
     writeFileSync(verdictPath, renderVerdict({ fields, body }));
-    if (!audited) release(dir, run);
-    else deleteRun(dir);
+    if (!audited) {
+      // A failed or stopped judgement comes off Ongoing work too.
+      trackWork(dir, run, null);
+      release(dir, run);
+    } else finishedRun(dir, run);
     return answer(true, lines, `tell the user the result: ${verdictPath}.${audited ? ' Mention any audit line that is not "Supported".' : ""}`, { status });
   } finally {
     if (existsSync(path.join(dir, "run.json"))) release(dir, run);
@@ -728,14 +749,20 @@ function deliver(dir, run, reports, lines, { keepRun = false } = {}) {
     out = buildOutput({ dir, run, reports, figuresDir: path.join(dir, "figures"), pandoc: findPandoc(), browser: findBrowser() });
   } catch (e) {
     lines.push(`The output folder could not be made in ${run.out}: ${e.message}. Everything stays in ${dir}.`);
-    if (keepRun) release(dir, run);
-    else deleteRun(dir);
+    if (keepRun) {
+      // A failed or stopped judgement comes off Ongoing work too.
+      trackWork(dir, run, null);
+      release(dir, run);
+    } else finishedRun(dir, run);
     return answer(true, lines, `tell the user the result is in ${verdictPath}, and why the folder was not made.`, { status: parsed.fields.status });
   }
   lines.push(`Output folder: ${out.target}`, ...out.files.map((f) => `- ${path.relative(out.target, f)}`));
   if (out.problems.length) lines.push("Problems:", ...out.problems.map((x) => `- ${x}`));
-  if (keepRun) release(dir, run);
-  else deleteRun(dir);
+  if (keepRun) {
+    // A failed or stopped judgement comes off Ongoing work too.
+    trackWork(dir, run, null);
+    release(dir, run);
+  } else finishedRun(dir, run);
   const pdf = out.files.find((f) => /report\.pdf$/.test(f));
   return answer(
     true,

@@ -30,6 +30,20 @@ Rules that hold the whole time:
   build one.
 - Never read a member's handoff. You judge only from the evidence files.
 
+## Project memory
+
+The repo may have a project memory: its goal, where each part lives and how to reach it, the
+decisions already made and the work in progress. It is the `project-memory` skill installed beside
+this one (`../project-memory/SKILL.md`); read that skill once. Before you frame the problem, run
+`node <project-memory skill>/memory.mjs show --repo <path>` and read it. Every member and checker
+is told where the memory is, so you need not copy it into the document.
+
+You are one of the three that may change it. The runner keeps this judgement's line in Ongoing work
+itself. When the verdict changes the goal or settles a decision, record it with `--as arbiter --by
+judgement-NNN`. If it goes against an earlier entry, ask the user first while they are there
+(`--confirmed`); in an Arbiter Loop nobody can be asked, so go with the new decision (`--unattended`)
+and say so in your summary.
+
 ## 0. Decision or research
 
 There are two modes. Sections 1 to 7 describe a **decision**: the user has a plan or a question

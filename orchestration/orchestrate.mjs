@@ -28,6 +28,16 @@ import { reportDir, runAll, taskDir } from "./lib/task.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const HERE = path.dirname(SELF);
+
+// The repo's project memory: the run keeps its line in Ongoing work up to date. A memory that cannot
+// be written never stops the run.
+const memory = await import(new URL("../project-memory/lib/store.mjs", import.meta.url).href).catch(() => null);
+const MEMORY_CMD = path.join(HERE, "..", "project-memory", "memory.mjs");
+function trackWork(dir, run, text) {
+  if (!memory) return;
+  const who = memory.byLabel("orchestrator", `run-${String(run.run).padStart(3, "0")}`);
+  memory.update(run.repo, (m) => (text === null ? memory.endWork(m, dir) : memory.work(m, dir, text, who))).catch((e) => console.error(`project memory: ${e.message}`));
+}
 const argv = process.argv.slice(2);
 const command = argv[0];
 const opt = (name) => {
@@ -165,6 +175,7 @@ function cmdNew() {
     ].join("\n") + "\n",
   );
   heartbeat(dir, "orchestration");
+  trackWork(dir, run, `Orchestration run ${n}${title ? `: ${title}` : ""}. Planning.`);
   return answer(
     true,
     [`Run ${n} created: ${dir}`, `PRs go into ${base}. Branches are named ${prefix}/T001 and so on.`],
@@ -287,8 +298,9 @@ function finishNext(dir, run) {
   const states = Object.values(run.tasks).map((t) => t.state);
   const escalated = Object.entries(run.tasks).filter(([, t]) => t.state === "escalated").map(([id]) => id);
   const merged = states.filter((x) => x === "merged").length;
+  trackWork(dir, run, `Orchestration run ${run.run}${run.title ? `: ${run.title}` : ""}. ${merged} of ${states.length} tasks merged${escalated.length ? `, ${escalated.length} waiting on the Orchestrator` : ""}.`);
   const report = merged ? `write ${path.join(dir, "report.html")} from the task reports in tasks/T*/report/ (the skill says how), then run: ${cmdLine("finish", dir)}` : `run: ${cmdLine("finish", dir)}`;
-  if (escalated.length) return `read the escalation of ${escalated.join(", ")} (tasks/<id>/escalation.md or the reason above). If it is an ordinary defect or a gap in the plan, fix plan.md, then build --retry ${escalated.join(",")}. If it needs a decision the user or the Committee must make, leave it escalated. Then ${report}`;
+  if (escalated.length) return `read the escalation of ${escalated.join(", ")} (tasks/<id>/escalation.md or the reason above). An Implementer or Reviewer that was unsure is asking you: look in the project memory first (node ${MEMORY_CMD} show --repo ${run.repo}), then the plan and the code. If you can answer it, or it is an ordinary defect or a gap in the plan, write the answer into plan.md, then build --retry ${escalated.join(",")}. If your answer is a decision, also record it in the memory (the orchestration skill says how). If it needs a decision the user or the Committee must make, leave it escalated. Then ${report}`;
   if (states.some((x) => x === "failed")) return `tell the user which tasks failed and why. To try a failed task again after fixing its plan, run build --retry <ids>. Otherwise ${report}`;
   return report;
 }
@@ -373,6 +385,7 @@ function cmdFinish() {
   }
   rmSync(runFile(dir), { force: true });
   watchOff(dir);
+  trackWork(dir, run, null);
   return answer(true, [`Run ${run.run}: ${status}.`, reportLine], `tell the user the result: ${path.join(dir, "outcome.md")}. Name every PR, and any task that did not merge with its reason.`, { status });
 }
 
