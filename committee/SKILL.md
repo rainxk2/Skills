@@ -240,26 +240,42 @@ still never research or run anything yourself.
    node <skill>/committee.mjs new --mode research --arbiter claude --title "<short title>"
    ```
 
+   Research mode has **no round limit**.
+
 2. **Round 1 researches.** Write `round-1/document.md`: the question in your own words, the user's
    answers as facts, and what round 1 must deliver: what is known about the topic, the
    methodologies worth testing, and a proposal for the metrics that would show which one is best
    and the format to compare them in (a table, a graph, ...), each with its reason. The
    `## Evidence` list is optional; when you give one, it works as in section 2.
-3. **You fix the metrics.** After round 1, write `metrics.md` in the judgement folder from the
-   members' proposals: the methodologies to test, each metric and exactly how it is measured, and
-   the format of the Performance section. Say which member's proposal each choice came from, and
-   why you dropped the rest. The runner refuses round 2 without it, and stops the judgement if it
-   changes once round 2 has started.
-4. **Later rounds measure.** From round 2, the document tells the members to test each methodology
-   against `metrics.md` (they are given its path). Find real disagreements as in section 3: in
-   research it is usually a different recommendation, or results that contradict each other. Use
-   Position A/B, the round 3 questions and the endings of section 5 as usual. There is no
-   `needs-evidence` in research mode: when a test would settle it, ask for that test in the next
-   round, because the members can run it themselves. Research rounds have no time limit, so a round
-   can run for hours: let it run.
+3. **Ask the user for the target.** After round 1, stop and ask the user. From the members'
+   proposals, suggest the metrics to target, a target value for each (for example "accuracy at
+   least 90%"; there can be several, such as accuracy and F1), and why. Wait for the answer; the user decides. Then write `metrics.md` in the
+   judgement folder: the methodologies to test, each metric and exactly how it is measured, the
+   target the user chose, and the format of the Performance section. The runner refuses round 2
+   without it, and stops the judgement if it changes once round 2 has started.
+4. **Later rounds measure and improve.** From round 2, the members test the methodologies against
+   `metrics.md` (they are given its path) and try to reach the target. After every round, compare
+   the results with the target and with the best result so far, from either member:
+   - The target can be several metrics (for example accuracy and F1). It is **reached** only when
+     every target metric meets its value. A round **improved** when any target metric beat its
+     best value so far.
+   - **Target reached:** stop right away and write the report.
+   - **Not yet:** write the next document. Give the best result so far and how it was reached
+     (quote the member's words), and ask both members to beat it. Position A/B are optional in
+     research rounds; use them when the members genuinely disagree (a different recommendation, or
+     results that contradict each other), and then the round 3 questions apply as usual.
+   - Start each round from round 3 with `--improved yes` if the round before beat the best result
+     so far, or `--improved no` if it did not. After **3 rounds in a row** with no improvement, the
+     runner refuses the next round: stop and write the report with the best result reached.
+
+   There is no `needs-evidence` in research mode: when a test would settle something, ask for it in
+   the next round, because the members can run it themselves. Research rounds have no time limit,
+   so a round can run for hours: let it run.
 5. **The report.** Write `verdict.md` with the same block of fields (status `converged`,
-   `no-real-disagreement`, `conditional`, `failed-procedural` or `stopped`), then these sections in
-   this order:
+   `no-real-disagreement`, `conditional`, `failed-procedural` or `stopped`; `rounds:` is just the
+   number of rounds run), plus `target: reached` or `target: not reached`. If it was not reached,
+   say so in the Recommendation and give the best result reached. Then these sections in this
+   order:
    - `## Recommendation`: what to use, and when another option would be the better choice.
    - `## Methodologies tested`: each methodology and how it was tested, so it could be repeated.
    - `## Performance`: the results in the format `metrics.md` fixed. Every number must come from

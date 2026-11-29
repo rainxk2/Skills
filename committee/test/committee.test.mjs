@@ -356,7 +356,7 @@ test("plain checks", () => {
 });
 
 const researchVerdict = (extra = "") =>
-  `---\nstatus: converged\nrounds: 2 of 5\ndecided-by: agreement. Both measured Method A best.\n---\n\nUse Method A.\n\n## Recommendation\n\nMethod A.\n\n## Methodologies tested\n\nMethod A, run as a benchmark.\n\n## Performance\n\n| Method | Accuracy |\n| --- | --- |\n| A | 0.91 |\n\n![chart](figures/chart.png)\n${extra}\n## Claims\n\n1. Method A scored 0.91 (work/c1/runs/002-bench-r2.txt:4).\n`;
+  `---\nstatus: converged\nrounds: 2\ntarget: reached\ndecided-by: agreement. Both measured Method A best.\n---\n\nUse Method A.\n\n## Recommendation\n\nMethod A.\n\n## Methodologies tested\n\nMethod A, run as a benchmark.\n\n## Performance\n\n| Method | Accuracy |\n| --- | --- |\n| A | 0.91 |\n\n![chart](figures/chart.png)\n${extra}\n## Claims\n\n1. Method A scored 0.91 (work/c1/runs/002-bench-r2.txt:4).\n`;
 
 test("research mode: metrics fixed after round 1, recorded runs, saved pages, report copied", () => {
   const s = sandbox();
@@ -427,7 +427,32 @@ test("research mode: metrics fixed after round 1, recorded runs, saved pages, re
   assert.equal(s.run("round", "--dir", dir3, "--round", "2").ok, true);
   write(path.join(dir3, "metrics.md"), "# Metrics\n\n- accuracy instead\n");
   write(path.join(dir3, "round-3", "document.md"), "# Measure\n\n## Position A\n\n> C1 measured Method A at accuracy 0.91\n\n## Position B\n\n> C2 measured Method A at accuracy 0.87\n");
-  assert.match(s.run("round", "--dir", dir3, "--round", "3").lines[0], /metrics.md changed after round 2 started/);
+  assert.match(s.run("round", "--dir", dir3, "--round", "3", "--improved", "yes").lines[0], /metrics.md changed after round 2 started/);
+});
+
+test("research mode has no round limit and stops after 3 rounds in a row without improvement", () => {
+  const s = sandbox({ maxRounds: 3 });
+  const r = s.run("new", "--mode", "research", "--arbiter", "claude", "--out", s.root);
+  assert.match(r.lines[1], /No round limit/);
+  const dir = r.dir;
+  write(path.join(dir, "round-1", "document.md"), "# Q\n");
+  assert.match(s.run("round", "--dir", dir, "--round", "1").next, /ask the user: suggest which metrics to target/);
+  write(path.join(dir, "metrics.md"), "# Metrics\n\n- accuracy, target at least 90%\n");
+  const go = (n, ...extra) => {
+    write(path.join(dir, `round-${n}`, "document.md"), "# Beat the best result\n");
+    return s.run("round", "--dir", dir, "--round", String(n), ...extra);
+  };
+  assert.match(go(2).next, /compare the results with the target/);
+  assert.match(go(3).lines[0], /--improved yes or --improved no/);
+  for (const [n, imp] of [[3, "yes"], [4, "yes"], [5, "no"], [6, "no"], [7, "yes"], [8, "no"], [9, "no"]]) assert.equal(go(n, "--improved", imp).ok, true, `round ${n} runs (past maxRounds 3)`);
+  const stop = go(10, "--improved", "no");
+  assert.equal(stop.ok, false);
+  assert.match(stop.lines[0], /Rounds 7 to 9 brought no improvement/);
+  assert.match(stop.next, /target: not reached/);
+  write(path.join(dir, "verdict.md"), researchVerdict().replace("target: reached\n", ""));
+  assert.match(s.run("finish", "--dir", dir).lines.join("\n"), /needs target: reached or target: not reached/);
+  write(path.join(dir, "verdict.md"), researchVerdict().replace("target: reached", "target: not reached"));
+  assert.equal(s.run("finish", "--dir", dir).ok, true);
 });
 
 test("exp keeps the runner's own options apart from the command, and refuses decision judgements", () => {

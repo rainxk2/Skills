@@ -289,6 +289,7 @@ export function checkVerdict(parsed, { afterEvidence = false, research = false }
   if (!f["decided-by"]) problems.push("decided-by: is missing");
   if (research) {
     if (f.status === "needs-evidence") problems.push("research mode has no evidence run: the members run experiments themselves, so ask for the test in another round, or use status conditional");
+    if (!["reached", "not reached"].includes(f.target)) problems.push("a research report needs target: reached or target: not reached");
     for (const name of RESEARCH_SECTIONS) {
       if (!new RegExp(`^##\\s+${name}\\b`, "im").test(parsed.body)) problems.push(`a research report needs a "## ${name}" section`);
     }

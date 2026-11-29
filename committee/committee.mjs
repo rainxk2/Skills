@@ -3,6 +3,7 @@
 // other agent, runs the checks that need no model, and ends each answer with one `next:` line.
 //
 //   node committee.mjs new    --repo <path> --arbiter claude|codex [--title <text>] [--mode research]
+//   node committee.mjs round  ... --improved yes|no   (research, from round 3: did the last round improve?)
 //   node committee.mjs round  --dir <judgement folder> [--round N] [--timeout 90m]
 //   node committee.mjs finish --dir <judgement folder>
 //   node committee.mjs status --dir <judgement folder>
@@ -26,6 +27,9 @@ const MEMBER_RULES = path.join(path.dirname(SELF), "member.md");
 const SEATS = ["c1", "c2"];
 const RESTARTS = 3;
 const RETRIES = 3;
+// Research has no round cap. It stops when the target is reached, or after this many measuring
+// rounds in a row that did not beat the best result so far (the Arbiter reports each with --improved).
+const PLATEAU = 3;
 
 // Everything after a lone `--` is the experiment command of `exp`, never the runner's own options.
 const all = process.argv.slice(2);
@@ -42,6 +46,8 @@ const cmdLine = (sub, dir, extra = "") => `node "${SELF}" ${sub} --dir "${dir}"$
 const isResearch = (run) => run.mode === "research";
 const metricsPath = (dir) => path.join(dir, "metrics.md");
 const installedPath = (dir) => path.join(dir, "installed.md");
+// The last round allowed: the config's round limit for a decision; research has none.
+const roundLimit = (run) => (isResearch(run) ? null : run.maxRounds);
 
 // Every answer is a few plain lines and a `next:` line the Arbiter acts on.
 function answer(ok, lines, next, data = {}) {
@@ -114,13 +120,19 @@ function cmdNew() {
   if (mode === "research") {
     // The report is copied here at the end: the folder the user started the Committee from.
     run.out = path.resolve(opt("out") || process.cwd());
+    run.maxRounds = null;
+    run.improved = {};
     for (const seat of SEATS) mkdirSync(path.join(workDir(dir, seat), "sources"), { recursive: true });
     saveRun(dir, run);
     return answer(
       true,
-      [`Research judgement ${n} created: ${dir}`, `Round limit: ${cfg.maxRounds}.`, `The report will be copied to ${run.out} when it finishes.`],
+      [
+        `Research judgement ${n} created: ${dir}`,
+        `No round limit. After round 1 you suggest targets to the user and they choose; it ends when the target is reached or after ${PLATEAU} measuring rounds in a row without improvement.`,
+        `The report will be copied to ${run.out} when it finishes.`,
+      ],
       `write ${path.join(roundDir(dir, 1), "document.md")}: the question, the user's answers, and what round 1 must do (research the topic, list the methodologies worth testing, propose metrics and a format for comparing them). An "## Evidence" list is optional. Then run: ${cmdLine("round", dir, " --round 1")}`,
-      { dir, judgement: n, maxRounds: cfg.maxRounds, mode, out: run.out },
+      { dir, judgement: n, maxRounds: null, mode, out: run.out },
     );
   }
   saveRun(dir, run);
@@ -170,8 +182,9 @@ function checkDocument(dir, run, n, bonus) {
     if (!doc.includes(p)) return { stop: false, msg: `document.md must repeat the round 1 evidence list; it is missing ${p}` };
   }
   const q = positionQuotes(doc);
-  // Research round 2 is the first measuring round, not a dispute: positions are optional there.
-  if ((bonus || (isResearch(run) && n === 2)) && !q.A.length && !q.B.length) return null;
+  // Research rounds measure and try to beat the best result; they are not always a dispute, so
+  // positions are optional there (and checked when given).
+  if ((bonus || (isResearch(run) && n >= 2)) && !q.A.length && !q.B.length) return null;
   const prev = n - 1;
   const problems = checkQuotes(doc, { c1: readIfExists(evidencePath(dir, prev, "c1")) || "", c2: readIfExists(evidencePath(dir, prev, "c2")) || "" }, prev);
   if (!problems.length) return null;
@@ -329,7 +342,18 @@ async function cmdRound() {
   if (n <= done) return answer(false, [`Round ${n} is already finished.`], `read its evidence files, then continue with round ${done + 1} or write verdict.md.`);
   if (n > done + 1) return answer(false, [`Round ${done + 1} has not finished yet, so round ${n} cannot start.`], `run: ${cmdLine("round", dir, ` --round ${done + 1}`)}`);
   if (run.evidenceRun && !bonus) return answer(false, ["After the evidence run only its one extra round may run."], `run round ${run.evidenceRun.bonusRound}, or write verdict.md and run finish.`);
-  if (n > run.maxRounds && !bonus) return answer(false, [`Round ${n} is above the round limit (${run.maxRounds}).`], `write verdict.md from what you have, then run: ${cmdLine("finish", dir)}`);
+  const limit = roundLimit(run);
+  if (limit && n > limit && !bonus) return answer(false, [`Round ${n} is above the round limit (${limit}).`], `write verdict.md from what you have, then run: ${cmdLine("finish", dir)}`);
+  // Research from round 3: the Arbiter says whether the last round beat the best result so far.
+  if (isResearch(run) && n >= 3) {
+    const said = opt("improved");
+    if (!["yes", "no"].includes(said)) return answer(false, [`Round ${n} did not start: say whether round ${n - 1} beat the best result so far, with --improved yes or --improved no.`], `run: ${cmdLine("round", dir, ` --round ${n} --improved yes|no`)}`);
+    run.improved[n - 1] = said;
+    saveRun(dir, run);
+    let flat = 0;
+    for (let r = n - 1; r >= 3 && run.improved[r] === "no"; r -= 1) flat += 1;
+    if (flat >= PLATEAU) return answer(false, [`Rounds ${n - PLATEAU} to ${n - 1} brought no improvement over the best result, so the research stops here.`], `write the report (verdict.md) with target: not reached and the best result reached, then run: ${cmdLine("finish", dir)}`);
+  }
   if (!existsSync(MEMBER_RULES)) return answer(false, [`The member rules are missing: ${MEMBER_RULES}.`], "ask the user to reinstall the committee skill, then run this round again.");
   const docProblem = checkDocument(dir, run, n, bonus);
   saveRun(dir, run);
@@ -342,8 +366,8 @@ async function cmdRound() {
   const before = repoChanges(run.repo);
   const st = roundState(run, n);
   // Research mode has no time limit unless --timeout asks for one: experiments can take hours.
-  const limit = opt("timeout") || (isResearch(run) ? null : cfg.memberTimeout);
-  const ctx = { dir, run, cfg, n, bonus, st, timeoutMs: limit ? parseDuration(limit) : null };
+  const timeLimit = opt("timeout") || (isResearch(run) ? null : cfg.memberTimeout);
+  const ctx = { dir, run, cfg, n, bonus, st, timeoutMs: timeLimit ? parseDuration(timeLimit) : null };
   try {
     await Promise.all(SEATS.map((seat) => (st.seats[seat].state === "done" ? null : runMember(ctx, seat))));
     saveRun(dir, run);
@@ -364,17 +388,19 @@ async function cmdRound() {
     st.failures = { c1: checks.c1.failed, c2: checks.c2.failed };
     st.checked = true;
     const after = repoChanges(run.repo);
-    const lines = [`Round ${n}${bonus ? " (the extra round after the evidence run)" : ` of ${run.maxRounds}`}: both members finished.`];
+    const lines = [`Round ${n}${bonus ? " (the extra round after the evidence run)" : limit ? ` of ${limit}` : ""}: both members finished.`];
     const failed = checks.c1.failed + checks.c2.failed;
     lines.push(`Handoff check: ${failed} ${failed === 1 ? "note" : "notes"} failed (C1 ${checks.c1.failed}, C2 ${checks.c2.failed}).${SEATS.filter((s) => checks[s].missing).map((s) => ` ${s.toUpperCase()} wrote no handoff notes.`).join("")}`);
     if (before !== null && after !== before) lines.push(`Warning: the repository changed during this round. Members must not edit it. git status now shows:\n${after}`);
     const files = SEATS.map((s) => path.relative(dir, evidencePath(dir, n, s))).join(" and ");
     const next = isResearch(run) && n === 1
-      ? `read ${files}. Decide from their proposals which methodologies to test, the metrics and how each is measured, and the format of the Performance section; write them in ${metricsPath(dir)} (it is fixed once round 2 starts). Then write round-2/document.md telling the members to run those tests, and run: ${cmdLine("round", dir, " --round 2")}`
+      ? `read ${files}. Then ask the user: suggest which metrics to target, the target values and why, from the members' proposals, and wait for their answer. Write what they chose in ${metricsPath(dir)}: the methodologies to test, each metric and how it is measured, the target, and the format of the Performance section (it is fixed once round 2 starts). Then write round-2/document.md telling the members to run those tests, and run: ${cmdLine("round", dir, " --round 2")}`
       : bonus
       ? `read ${files}, then rewrite verdict.md: rule by the meaning decided before the test (evidence-run/test.md), note any member's objection, or use status conditional if the result was unclear. Then run: ${cmdLine("finish", dir)}`
-      : n >= run.maxRounds
+      : limit && n >= limit
         ? `read ${files}. This was the last round the limit allows: write verdict.md, then run: ${cmdLine("finish", dir)}`
+        : isResearch(run) && n >= 2
+        ? `read ${files} and compare the results with the target in metrics.md and the best result so far. If the target is reached, write the report (target: reached) and run: ${cmdLine("finish", dir)}. Otherwise write round-${n + 1}/document.md asking the members to beat the best result, and run: ${cmdLine("round", dir, ` --round ${n + 1} --improved yes|no`)} (yes if this round beat the best result so far)`
         : `read ${files}. If a real disagreement remains and this round moved something, write round-${n + 1}/document.md and run: ${cmdLine("round", dir, ` --round ${n + 1}`)}. Otherwise write verdict.md and run: ${cmdLine("finish", dir)}`;
     return answer(true, lines, next, { round: n, failures: st.failures });
   } finally {
@@ -540,7 +566,7 @@ async function cmdExp() {
 function cmdStatus() {
   const { dir, run } = judgement();
   if (!dir) return;
-  const lines = [`Judgement ${run.judgement}, round limit ${run.maxRounds}.`];
+  const lines = [`Judgement ${run.judgement}, ${roundLimit(run) ? `round limit ${roundLimit(run)}` : "no round limit"}.`];
   for (const [n, r] of Object.entries(run.rounds)) lines.push(`Round ${n}: C1 ${r.seats.c1.state}, C2 ${r.seats.c2.state}${r.checked ? `, handoff failures C1 ${r.failures.c1} C2 ${r.failures.c2}` : ""}.`);
   if (run.evidenceRun) lines.push(`Evidence run: ${run.evidenceRun.state}${run.evidenceRun.result ? `, result ${run.evidenceRun.result}` : ""}.`);
   if (run.lock) lines.push(`Running now: ${run.lock.command}.`);

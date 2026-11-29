@@ -45,7 +45,7 @@ does not know which model sits in which seat. Set `COMMITTEE_CONFIG` to use anot
 | Key             | Default            | What it does                                                                                             |
 | --------------- | ------------------ | -------------------------------------------------------------------------------------------------------- |
 | `launcher`      | `cli`              | `cli` runs `claude -p` and `codex exec` directly. `paseo` runs every agent as a Paseo agent.             |
-| `maxRounds`     | `5`                | Round limit, 3 to 10. The extra round after an evidence run does not count.                              |
+| `maxRounds`     | `5`                | Round limit for decisions, 3 to 10. The extra round after an evidence run does not count. Research mode has no round limit. |
 | `assumeGrowth`  | `true`             | Tiebreak for "how to build it" disputes. On: the option open to change wins unless clearly overbuilt, then the simpler. Off: the simpler wins. |
 | `memberTimeout` | `45m`              | How long one member, checker or auditor may run. Research mode has no limit.                             |
 | `testTimeout`   | `10m`              | How long the evidence-run command may run.                                                               |
@@ -159,10 +159,16 @@ the audit, and changes the rest:
 
 1. **Round 1 researches.** Both members read up on the topic, list the methodologies worth testing,
    and each proposes metrics and a format (table, graph, ...) to compare them.
-2. **The Arbiter fixes the metrics** in `metrics.md`. The runner refuses round 2 without it and
-   stops the judgement if it changes later, so nobody picks the metric that flatters their
-   favourite after seeing results.
-3. **Later rounds measure.** Members test every methodology against those metrics.
+2. **You choose the target.** The Arbiter stops after round 1 and suggests which metrics to target,
+   the values and why. Your answer goes into `metrics.md` with the methodologies and the format.
+   The runner refuses round 2 without it and stops the judgement if it changes later, so nobody
+   picks the metric that flatters their favourite after seeing results.
+3. **Later rounds measure and improve.** Members test against those metrics and try to beat the best
+   result so far. There is no round limit. The target can be several metrics (accuracy and F1, say):
+   it is reached when every one meets its value, and a round counts as improved when any one beats
+   its best so far. It stops as soon as the target is reached, or after 3 rounds
+   in a row with no improvement (the Arbiter reports each round with `--improved yes|no`, and the
+   runner refuses the next round after the third "no").
 4. **The report** has a Recommendation, how each methodology was tested, and the Performance
    results in the fixed format, then the usual Claims and Audit. The runner adds an "Installed on
    your PC" list and copies the report to `research-NNN-<title>/report.md` in the folder you
@@ -247,6 +253,7 @@ machine-readable output.
 
 ```sh
 node committee.mjs new    --repo <path> --arbiter claude|codex [--title <text>] [--mode research] [--out <folder>]
+node committee.mjs round  --dir <judgement folder> --round N --improved yes|no   (research, from round 3)
 node committee.mjs round  --dir <judgement folder> [--round N] [--timeout 90m]
 node committee.mjs finish --dir <judgement folder>
 node committee.mjs status --dir <judgement folder>
