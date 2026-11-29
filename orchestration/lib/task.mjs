@@ -101,6 +101,7 @@ async function agent(ctx, spec, opts) {
     launcher: cfg.launcher,
     label: `orch-${String(run.run).padStart(3, "0")}`,
     profile: "tester",
+    permission: "full",
     // No time limit: the Orchestrator watches for a hung agent and restarts it.
     timeoutMs: null,
     ...opts,
@@ -277,6 +278,7 @@ export async function runTask(ctx, task) {
         title: `Orchestration ${task.id} PR`,
         cwd: td,
         profile: "analyst",
+        permission: "read-only",
         addDirs: [wt],
         prompt: mergerPrompt({ task, briefPath, reportPath: path.join(rd, "report", "report.md"), diffStat: diffStat(wt, st.startBase), language: orch.prLanguage, humanizer: orch.humanizer, prPath }),
         });

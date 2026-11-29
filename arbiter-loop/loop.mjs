@@ -296,6 +296,7 @@ function runOnceLead(dir, state, i, s, n) {
     launcher: s.config.launcher,
     name: `loop${pad(state.loop)}-orchestrator-${i + 1}${n ? `-again${n}` : ""}`,
     title: `Loop ${pad(state.loop)} Orchestrator ${i + 1}`,
+    permission: "full",
     label: `loop${pad(state.loop)}`,
     cwd: step.run,
     addDirs: [state.repo, dir, step.judgement],

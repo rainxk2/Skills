@@ -23,7 +23,7 @@ function readJson(file) {
 async function ask(spec, cfg, opts, answerPath, valid) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     rmSync(answerPath, { force: true });
-    await runAgent(spec, { ...opts, launcher: cfg.launcher, name: `${opts.name}-a${attempt}`, timeoutMs: null });
+    await runAgent(spec, { permission: "read-only", ...opts, launcher: cfg.launcher, name: `${opts.name}-a${attempt}`, timeoutMs: null });
     const answer = readJson(answerPath);
     if (answer && valid(answer)) {
       rmSync(answerPath, { force: true });
@@ -123,6 +123,7 @@ export async function evidenceRun({ dir, run, cfg, fields, env }) {
       await runAgent(cfg.tester, {
         launcher: cfg.launcher,
         name: `j${pad(run.judgement)}-tester-a${attempt}`,
+        permission: "full",
         title: `Committee j${pad(run.judgement)} tester`,
         label: `j${pad(run.judgement)}`,
         cwd: worktree,

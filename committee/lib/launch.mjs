@@ -77,53 +77,43 @@ function rulePath(dir) {
   return drive ? `/${drive[1].toLowerCase()}/${drive[2]}` : abs;
 }
 
-// Permission profiles. "analyst" reads anything and writes only its own working folder; "tester"
-// works inside a throwaway git worktree and may run commands there; "researcher" (research-mode
-// members) runs unattended with a shell, the web and its skills, and may install software;
-// "writer" reads and writes its drafts only, with its skills; "orchestrator" (the Loop's Orchestrator)
-// runs the orchestration runner unattended.
-function cliArgs(spec, { profile, cwd, addDirs }) {
+// Permissions. Each role has its own level, set per seat in the Arbiter panel (spec.permission), or
+// the default its runner passes (opts.permission):
+//   read-only  Claude: dontAsk, reads anything, writes only its own folder, no shell.
+//              Codex: workspace-write in its own folder (Codex has no read-only mode that still lets
+//              an agent write its notes).
+//   edit       Claude: acceptEdits with a shell. Codex: workspace-write.
+//   full       Claude: bypassPermissions. Codex: danger-full-access.
+// The profile adds what the role's work needs on top: web for a research checker, skills for the
+// Writer and research members, the evidence-run folder for the tester.
+function permissionOf(spec, opts) {
+  const level = spec.permission || opts.permission || "read-only";
+  if (level === "auto") return opts.autoPermission || "read-only";
+  return level;
+}
+
+function cliArgs(spec, { profile, cwd, addDirs, level }) {
   if (spec.family === "claude") {
     const args = ["-p", "--model", spec.model, "--no-session-persistence"];
     if (spec.effort) args.push("--effort", spec.effort);
-    if (profile === "tester") {
-      args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash", "PowerShell");
-    } else if (profile === "web-checker") {
-      // A research checker reads like an analyst and may also re-open cited pages.
-      args.push("--permission-mode", "dontAsk", "--allowedTools", "Read", "Grep", "Glob", "WebFetch", "Edit(./**)", `Edit(/${rulePath(cwd)}/**)`);
-    } else if (profile === "writer") {
-      // The report writer reads the judgement and writes only its drafts; Skill lets it use the
-      // humanizer skill when one is set.
-      args.push("--permission-mode", "dontAsk", "--allowedTools", "Read", "Grep", "Glob", "Skill", "Edit(./**)", `Edit(/${rulePath(cwd)}/**)`);
-    } else if (profile === "orchestrator") {
-      // The Loop's Orchestrator runs the orchestration runner (git, gh, node) unattended.
-      args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash", "PowerShell");
-    } else if (profile === "researcher") {
-      // Skill lets it use the ego-browser skill; nobody is there to answer a permission prompt.
-      args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash", "PowerShell", "WebFetch", "WebSearch", "Skill");
-    } else {
-      args.push(
-        "--permission-mode", "dontAsk",
-        // Edit rules also cover Write. No shell: members only read and write files.
-        "--allowedTools", "Read", "Grep", "Glob", "Edit(./**)", `Edit(/${rulePath(cwd)}/**)`,
-      );
-    }
+    const extra = profile === "web-checker" ? ["WebFetch"] : profile === "writer" ? ["Skill"] : profile === "researcher" ? ["WebFetch", "WebSearch", "Skill"] : [];
+    if (level === "full") args.push("--permission-mode", "bypassPermissions");
+    else if (level === "edit") args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash", "PowerShell", ...extra);
+    // Edit rules also cover Write.
+    else args.push("--permission-mode", "dontAsk", "--allowedTools", "Read", "Grep", "Glob", ...extra, "Edit(./**)", `Edit(/${rulePath(cwd)}/**)`);
     for (const d of addDirs) args.push("--add-dir", d);
     return [...args, ...(spec.args || [])];
   }
-  // A researcher needs the network and may install software system-wide, which the
-  // workspace-write sandbox blocks.
-  // The Loop's Orchestrator runs the orchestration runner, which pushes branches and opens PRs.
-  const sandbox = profile === "researcher" || profile === "orchestrator" ? "danger-full-access" : "workspace-write";
+  const sandbox = level === "full" ? "danger-full-access" : "workspace-write";
   const args = ["exec", "--skip-git-repo-check", "-m", spec.model, "-s", sandbox, "-C", cwd];
   if (spec.effort) args.push("-c", `model_reasoning_effort=${spec.effort}`);
-  if (profile === "web-checker") args.push("-c", "sandbox_workspace_write.network_access=true");
+  if (profile === "web-checker" && sandbox === "workspace-write") args.push("-c", "sandbox_workspace_write.network_access=true");
   // "fast" is the tier name every Codex version accepts (newer ones send it as "priority"). The
   // feature switch is on by default, but a user config can turn it off, which would drop the tier.
   if (spec.fast) args.push("-c", "service_tier=fast", "-c", "features.fast_mode=true");
   // Codex reads the whole disk in any sandbox; --add-dir would make a folder writable, so only the
-  // tester gets it (for the evidence-run folder it writes its command into).
-  if (profile === "tester") for (const d of addDirs) args.push("--add-dir", d);
+  // tester gets it (for the evidence-run folder it writes its command into), and edit-level roles.
+  if (profile === "tester" || level === "edit") for (const d of addDirs) args.push("--add-dir", d);
   return [...args, ...(spec.args || []), "-"];
 }
 
@@ -172,7 +162,7 @@ function waitExit(child, log, timeoutMs) {
 }
 
 function runCli(spec, opts) {
-  const args = cliArgs(spec, opts);
+  const args = cliArgs(spec, { ...opts, level: permissionOf(spec, opts) });
   const { child, log } = startProcess(binary(spec.family, opts.env), args, { cwd: opts.cwd, env: agentEnv(spec, opts.env), stdin: opts.prompt, logFile: opts.logFile, onStart: opts.onStart });
   return waitExit(child, log, opts.timeoutMs);
 }
