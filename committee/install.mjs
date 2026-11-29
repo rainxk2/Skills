@@ -90,6 +90,24 @@ if (sources.orchestration && existsSync(cfg)) {
   }
 }
 
+// Research-mode keys an older config lacks get their defaults written in, so the Arbiter panel
+// shows them. Nothing already set is changed.
+if (existsSync(cfg)) {
+  try {
+    const raw = JSON.parse(readFileSync(cfg, "utf8").replace(/^\uFEFF/, ""));
+    const defaults = { browserProfiles: { c1: "Committee Seat 1", c2: "Committee Seat 2" }, humanizerSkill: "", writer: null };
+    const missing = Object.keys(defaults).filter((k) => !(k in raw));
+    if (missing.length && check) say(`note    ${cfg} has no ${missing.join(", ")}: run install.mjs to add the defaults`);
+    else if (missing.length) {
+      for (const k of missing) raw[k] = defaults[k];
+      writeFileSync(cfg, JSON.stringify(raw, null, 2) + "\n");
+      say(`added ${missing.join(", ")} to ${cfg} with their defaults.`);
+    }
+  } catch {
+    /* not valid JSON: loadConfig below reports it */
+  }
+}
+
 const loaded = loadConfig();
 if (!loaded.ok) {
   say(`config ${loaded.file} has problems:`);
@@ -97,7 +115,8 @@ if (!loaded.ok) {
   problems += 1;
 } else {
   const c = loaded.config;
-  const used = new Set([c.seats.c1, c.seats.c2, c.checkers.claude, c.checkers.codex, c.auditors.claude, c.auditors.codex, c.tester].map((s) => s.family));
+  const used = new Set([c.seats.c1, c.seats.c2, c.checkers.claude, c.checkers.codex, c.auditors.claude, c.auditors.codex, c.tester, c.writer].filter(Boolean).map((s) => s.family));
+  if (!c.writer) say("note    no writer set: research mode needs one (choose it in the Arbiter panel's Committee tab)");
   const bins = c.launcher === "paseo" ? ["paseo"] : [...used];
   for (const fam of bins) {
     const bin = binary(fam);
@@ -107,7 +126,8 @@ if (!loaded.ok) {
       say(`missing ${bin}: install it or set COMMITTEE_${fam.toUpperCase()}_BIN`);
       problems += 1;
     }
-  }  if (sources.orchestration) {
+  }
+  if (sources.orchestration) {
     const orch = loadOrchestration();
     if (!orch.ok) {
       say("orchestration settings have problems:");

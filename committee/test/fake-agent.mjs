@@ -35,7 +35,8 @@ if (role === "committee member" && /^Mode: research/m.test(prompt)) {
   const work = grab(/work folder, kept for the whole judgement: (.*?)\. Put/);
   const exp = grab(/through the runner, from any folder: (.*) --name/);
   if (!new RegExp(`Profile named "Committee Seat ${seat.slice(1)}" only`).test(prompt)) process.exit(6);
-  const installed = grab(/add one line to (.*)\.$/m);
+  const environment = grab(/add one line to (.*?) \("- name version/);
+  const attempts = grab(/one attempt folder under (.*?)\/ \(see/);
   const key = `${seat}-r${round}`;
   mkdirSync(path.join(work, "sources"), { recursive: true });
   writeFileSync(path.join(work, "sources", "docs.md"), "URL: https://example.com/docs\nRead: 2026-11-29\n\nMethod A is the documented default.\n");
@@ -55,7 +56,21 @@ if (role === "committee member" && /^Mode: research/m.test(prompt)) {
     items.push(`### A typed result\n- Source: work/${seat}/runs/900-typed.txt:1\n- Found: accuracy 1.00.`);
   }
   writeFileSync(path.join(cwd, "handoff.md"), `${items.join("\n\n")}\n`);
-  if (round === 1 && seat === "c1") appendFileSync(installed, "lean4 toolchain (elan), C1 round 1\n");
+  if (round === 1 && seat === "c1") appendFileSync(environment, "- Node.js 22.11.0\n- Lean 4.15.0 (elan) [system-wide]\n");
+  if (round === 1 && seat === "c2") appendFileSync(environment, "- node.js 22.11.0\n");
+  // From round 2, one attempt per member per round; C2's round 3 attempt fails.
+  if (round >= 2 && !(scenario.noAttempts || []).includes(key)) {
+    const id = path.join(attempts, `r${round}-method-a`);
+    mkdirSync(path.join(id, "code"), { recursive: true });
+    writeFileSync(path.join(id, "code", "bench.js"), `console.log('accuracy: ${value}')\n`);
+    const failed = seat === "c2" && round === 3;
+    writeFileSync(path.join(id, "attempt.json"), JSON.stringify({ round, method: "Method A", status: failed ? "failed" : "ok", metrics: failed ? {} : { accuracy: Number(value) * 100 } }));
+    writeFileSync(path.join(id, "attempt.md"), `# Method A\n\n## Results\n\n| accuracy |\n| --- |\n| ${Number(value) * 100} (${runFile}:4) |\n`);
+  }
+  if ((scenario.badAttempt || []).includes(key)) {
+    mkdirSync(path.join(attempts, "broken"), { recursive: true });
+    writeFileSync(path.join(attempts, "broken", "attempt.md"), "no json\n");
+  }
   const metrics = /metrics and the format are fixed in (.*?)\. Measure/.exec(prompt);
   writeFileSync(path.join(cwd, "evidence.md"), `# ${seat} round ${round}\n\n${seat.toUpperCase()} measured Method A at accuracy ${value} (${runFile}:4).${metrics ? ` Metrics from ${metrics[1]}.` : " Proposed metric: accuracy."}\n`);
   process.exit(0);
@@ -121,6 +136,20 @@ if (role === "verdict auditor") {
   // The second quote keeps the excerpt's line number, as a real auditor once did.
   const quote = scenario.auditorFakeQuotes ? "words that appear nowhere" : scenario.auditorNumbered ? line : line.replace(/^\s*\d+ {2}/, "");
   writeFileSync(answerPath, JSON.stringify({ supported: "yes", reason: "the excerpt says so", quotes: [quote] }));
+  process.exit(0);
+}
+
+// The research Writer: copies the Arbiter's report, with a Korean version. Scenarios make it drop
+// a number on its first try (the runner retries it), or change a fact the runner cannot see.
+if (role === "report writer") {
+  const source = readFileSync(grab(/The Arbiter's report: (.*)$/m), "utf8");
+  const [, en, ko] = /Write the English version to (.*?) and the Korean version to (.*?)\. Write nothing/.exec(prompt);
+  const n = nth("writer");
+  let text = source.replace("Use Method A.", "Method A is the one to use.");
+  if (scenario.writerDropsNumberOnce && n === 1) text = text.replace(/0\.91/g, "about ninety percent");
+  if (scenario.writerKeepsChanging) text = text.replace("Method A is the one to use.", `Method B is the one to use (draft ${n}).`);
+  writeFileSync(en, text);
+  writeFileSync(ko, text.replace(/^# .*$/m, "# 연구 보고서"));
   process.exit(0);
 }
 

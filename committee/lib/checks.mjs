@@ -66,7 +66,7 @@ function lineCount(file) {
 
 // ---- Handoff ---------------------------------------------------------------------------------
 
-const FIELD = /^\s*[-*]\s*(source|found|ruled out|how|check)\s*:\s*(.*)$/i;
+const FIELD = /^\s*[-*]\s*(source|found|ruled out|how|derived|steps|check)\s*:\s*(.*)$/i;
 
 // Items are `### Title` headings with `- Source:`, `- Found:`, `- Ruled out:`, `- How:` lines.
 // `- Check:` lines are written by the runner, never by a member.
@@ -77,7 +77,7 @@ export function parseHandoff(text) {
   let cur = null;
   for (const line of lines) {
     if (/^###\s+/.test(line)) {
-      cur = { title: line.replace(/^###\s+/, "").trim(), lines: [], sources: [], ruledOut: false, how: false, check: null };
+      cur = { title: line.replace(/^###\s+/, "").trim(), lines: [], sources: [], ruledOut: false, how: false, derived: false, steps: false, check: null };
       items.push(cur);
       continue;
     }
@@ -96,6 +96,9 @@ export function parseHandoff(text) {
     if (key === "source") cur.sources.push(...f[2].split(/\s*;\s*/).map((s) => s.trim()).filter(Boolean));
     if (key === "ruled out" && f[2].trim()) cur.ruledOut = true;
     if (key === "how" && f[2].trim()) cur.how = true;
+    if (key === "derived" && f[2].trim()) cur.derived = true;
+    // Steps may start on the next lines ("- Steps:" then "  1. ..."), so the field alone counts.
+    if (key === "steps") cur.steps = true;
   }
   for (const item of items) {
     while (item.lines.length && !item.lines[item.lines.length - 1].trim()) item.lines.pop();
@@ -118,6 +121,9 @@ export function renderHandoff({ head, items }) {
 export function checkCitations(item, ctx) {
   if (!item.sources.length) return "no source cited";
   if (item.ruledOut && !item.how) return 'says "ruled out" without a "How:" line';
+  // A Derived note is the members' own reasoning: its sources are the premises, and the steps
+  // that connect them must be written out so a checker can follow each one.
+  if (item.derived && !item.steps) return 'says "Derived" without a "Steps:" line giving the reasoning';
   let url = false;
   let saved = false;
   for (const raw of item.sources) {
@@ -125,6 +131,10 @@ export function checkCitations(item, ctx) {
     const src = raw.replace(/^`|`$/g, "").replace(/\s*\([^()]*\)\s*$/, "").replace(/^`|`$/g, "");
     if (/^https?:\/\//i.test(src)) {
       url = true;
+      if (ctx.research) {
+        const weak = notCredible(src);
+        if (weak) return `${weak} is not a credible source: use papers, official documentation or the project's own repository`;
+      }
       continue;
     }
     if (/^cmd\s*:/i.test(src)) continue;
@@ -146,6 +156,38 @@ export function checkCitations(item, ctx) {
   if (ctx.research && url && !saved) return "a web page is cited without its saved copy: save the page in the work folder and cite that file too";
   return null;
 }
+
+// Sites research members may never rest a claim on: forums, social media and user-written blog
+// platforms. The checker judges everything else (for example a tool maker's own blog, also out).
+const NOT_CREDIBLE = ["reddit.com", "quora.com", "medium.com", "stackoverflow.com", "stackexchange.com", "x.com", "twitter.com", "facebook.com", "instagram.com", "tiktok.com", "threads.net", "substack.com", "dev.to", "hashnode.com", "blog.naver.com", "tistory.com", "velog.io", "brunch.co.kr", "dcinside.com", "namu.wiki"];
+
+export function notCredible(url) {
+  let host;
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+  return NOT_CREDIBLE.some((d) => host === d || host.endsWith(`.${d}`)) ? host : null;
+}
+
+// metrics.md starts with a block of fields. `targets:` lists the target metrics in the user's
+// order, separated by ";" ("f1-score >= 90; accuracy >= 95"), or says "none" when there is
+// nothing to measure. Returns { ok, targets: [{ name, op, value }] } or { ok: false, problem }.
+export function parseMetrics(text) {
+  const { hasFrontmatter, fields } = parseVerdict(text || "");
+  if (!hasFrontmatter || !fields.targets) return { ok: false, problem: 'metrics.md must start with a --- block holding a targets: line ("targets: f1-score >= 90; accuracy >= 95", or "targets: none")' };
+  if (/^none$/i.test(fields.targets)) return { ok: true, targets: [] };
+  const targets = [];
+  for (const part of fields.targets.split(/\s*;\s*/).filter(Boolean)) {
+    const m = /^([A-Za-z][\w .-]*?)\s*(>=|<=|>|<|=)\s*(-?\d+(?:\.\d+)?)\s*%?$/.exec(part.trim());
+    if (!m) return { ok: false, problem: `the target "${part}" must look like "f1-score >= 90"` };
+    targets.push({ name: slug(m[1]), op: m[2], value: Number(m[3]) });
+  }
+  return { ok: true, targets };
+}
+
+export const slug = (text, max = 40) => String(text || "").toLowerCase().replace(/[^a-z0-9.]+/g, "-").replace(/^[-.]+|[-.]+$/g, "").slice(0, max);
 
 // An output under work/<seat>/runs/ is trusted only if runs.jsonl (written by `exp`) lists it with
 // the same fingerprint, so an output a member typed or edited is caught.
@@ -271,7 +313,8 @@ export function renderVerdict({ fields, body }) {
 }
 
 // The sections a research report must have, in the order a reader wants them.
-export const RESEARCH_SECTIONS = ["Recommendation", "Methodologies tested", "Performance"];
+// The report reads like a research journal, with the outcome first.
+export const RESEARCH_SECTIONS = ["The question", "Outcome", "Journal", "Conclusion"];
 
 // Missing or wrong fields, in plain language. `afterEvidence` forbids a second evidence cycle.
 // `research` asks for the report's sections and forbids needs-evidence: research members run their
@@ -289,7 +332,8 @@ export function checkVerdict(parsed, { afterEvidence = false, research = false }
   if (!f["decided-by"]) problems.push("decided-by: is missing");
   if (research) {
     if (f.status === "needs-evidence") problems.push("research mode has no evidence run: the members run experiments themselves, so ask for the test in another round, or use status conditional");
-    if (!["reached", "not reached"].includes(f.target)) problems.push("a research report needs target: reached or target: not reached");
+    if (!["reached", "not reached", "none"].includes(f.target)) problems.push("a research report needs target: reached, target: not reached, or target: none (nothing was measured)");
+    if (/^##\s+Tested environment\b/im.test(parsed.body)) problems.push('do not write the "## Tested environment" section: the runner adds it');
     for (const name of RESEARCH_SECTIONS) {
       if (!new RegExp(`^##\\s+${name}\\b`, "im").test(parsed.body)) problems.push(`a research report needs a "## ${name}" section`);
     }

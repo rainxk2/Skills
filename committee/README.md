@@ -57,6 +57,8 @@ does not know which model sits in which seat. Set `COMMITTEE_CONFIG` to use anot
 | `checkers.claude`, `checkers.codex` | | Checks a seat's handoff notes. `checkers.claude` checks the Claude seat, so it must be a Codex model, and the other way round. |
 | `auditors.claude`, `auditors.codex` | | Audits the verdict. `auditors.claude` is used when the Arbiter is Claude, so it must be a Codex model. Use a strong model. |
 | `tester`        |                    | Prepares the evidence-run test in a throwaway copy of the repository.                                    |
+| `writer`        | `null`             | Research mode: polishes the final report and writes its Korean version. Any family. Research mode needs it. |
+| `humanizerSkill` | `""`              | Research mode: a skill the Writer uses so the report does not read as machine-written. Empty: none.       |
 
 A role names a model from `models`, so switching a seat is a one-word change:
 
@@ -160,25 +162,56 @@ methodologies, measuring which works best. The Arbiter picks it when you ask for
 if it cannot tell. It keeps the two families, the checked handoffs, the word-for-word positions and
 the audit, and changes the rest:
 
-1. **Round 1 researches.** Both members read up on the topic, list the methodologies worth testing,
-   and each proposes metrics and a format (table, graph, ...) to compare them.
-2. **You choose the target.** The Arbiter stops after round 1 and suggests which metrics to target,
-   the values and why. Your answer goes into `metrics.md` with the methodologies and the format.
-   The runner refuses round 2 without it and stops the judgement if it changes later, so nobody
-   picks the metric that flatters their favourite after seeing results.
-3. **Later rounds measure and improve.** Members test against those metrics and try to beat the best
-   result so far. There is no round limit. The target can be several metrics (accuracy and F1, say):
-   it is reached when every one meets its value, and a round counts as improved when any one beats
-   its best so far. It stops as soon as the target is reached, or after 3 rounds
-   in a row with no improvement (the Arbiter reports each round with `--improved yes|no`, and the
-   runner refuses the next round after the third "no").
-4. **The report** has a Recommendation, how each methodology was tested, and the Performance
-   results in the fixed format, then the usual Claims and Audit. The runner adds an "Installed on
-   your PC" list and copies the report to `research-NNN-<title>/report.md` in the folder you
-   started the Committee from.
+1. **Round 1 researches.** Both members read up on the topic from credible sources, list the
+   methodologies worth testing, and each proposes target metrics and a format to compare them.
+2. **You choose the targets.** The Arbiter stops after round 1 and suggests which metrics to target
+   (one or more), the values and why. Your answer goes into `metrics.md`, whose `targets:` line the
+   runner reads (`targets: f1-score >= 90; accuracy >= 95`, or `none`). The runner refuses round 2
+   without it and stops the judgement if it changes later, so nobody picks the metric that flatters
+   their favourite after seeing results. For a simple lookup the Arbiter may offer to finish right
+   after round 1, and research with nothing to measure ends when the members agree or stop moving.
+3. **Later rounds measure and improve.** One round can test several methodologies. Each is an
+   attempt folder (`work/<seat>/attempts/<id>/`: `attempt.json` with its metrics, the member's
+   report `attempt.md`, and `code/`, `proof/`, `figures/`), handed to the next member in that seat.
+   When no methodology exists, members develop their own: a "Derived" note gives the premises and
+   each reasoning step, the checker follows every step, and math needs a Lean proof that compiles.
+   There is no round limit. The target is reached when every target metric meets its value, and a
+   round counts as improved when any one beats its best so far. It stops as soon as the target is
+   reached, or after 3 rounds in a row with no improvement (the Arbiter reports each round with
+   `--improved yes|no`, and the runner refuses the next round after the third "no").
+4. **The report** reads like a research journal without dates: The question, Outcome (up front,
+   with one graph comparing every methodology), Journal (round by round, each attempt with its
+   method, reason, idea source, test, results, lessons and next step), Conclusion (the
+   recommendation, with detail graphs for it only), Claims, then the Tested environment the runner
+   adds (machine, versions, anything installed system-wide) and the Audit. The Arbiter makes the
+   graphs from the recorded numbers only.
+5. **The Writer** polishes it (with `humanizerSkill`, when set) and writes a Korean version with
+   technical terms in English. The runner checks that every number, citation and figure survived,
+   then the Arbiter compares the drafts with its own report and sends them back (`finish --revise`)
+   until no fact changed (`finish --approve`). After 3 drafts that still change facts, the
+   Arbiter's own version ships, unpolished, with a note.
+6. **The folder.** The runner builds `research-NNN-<title>/` in the folder you started from:
+
+   ```text
+   report.md, report.docx, report.pdf          English (Word to edit, PDF to share)
+   report.ko.md, report.ko.docx, report.ko.pdf Korean
+   figures/                                    the graphs in the report
+   work/f1-score-47.1_accuracy-88__r2-<method>/  one folder per attempt, by score, round and method:
+       report.md, code/, proof/, figures/, runs/  everything it tried, winner or not
+   work/failed__r3-<method>/                   attempts that could not be measured
+   work/rounds/                                every round's raw files, saved pages and outputs
+   ```
+
+   Word and PDF need pandoc (installed with winget on Windows when missing) and Edge or Chrome for
+   the PDF. `COMMITTEE_PANDOC_BIN` and `COMMITTEE_BROWSER_BIN` point at other copies.
+
+Sources must be credible: papers, official documentation, the project's own repository and its
+maintainers, standards and official benchmarks. Forums, social media, personal or Medium-style
+blogs, SEO pages and a tool maker's own blog posts are not: the runner fails notes citing forums
+and social sites, and the checker fails the rest.
 
 What members may do, unattended: use a shell, the web and their skills, install anything (system
-wide too; each install outside the work folder is recorded for the report), and run experiments.
+wide too; members record every tool and version in `environment.md` for the report), and run experiments.
 They never edit the repository. Claude members get `acceptEdits` with Bash, PowerShell, WebFetch,
 WebSearch and Skill allowed; Codex members run with `danger-full-access`, which the network and
 system installs need. With the `paseo` launcher, give research seats a full-access `paseoMode`.
@@ -242,8 +275,10 @@ A research judgement also has:
   work/c1/runs/001-<name>.txt experiment outputs written by the runner
   work/c1/...                 C1's code and anything it built; kept for every round
   runs.jsonl                  fingerprints of every recorded output
-  installed.md                what members installed outside their work folders
-  figures/                    graphs the Arbiter copied into the report
+  work/c1/attempts/<id>/      one methodology C1 tried: attempt.json, attempt.md, code/, proof/, figures/
+  environment.md              tools and versions the members used ([system-wide] marks installs)
+  figures/                    graphs the Arbiter made for the report
+  writing/                    the Arbiter's report (source.md), the Writer's drafts and feedback
 ```
 
 `run.json` is kept when a judgement fails or is stopped, so you can see where it ended. Agent logs
@@ -258,7 +293,7 @@ machine-readable output.
 node committee.mjs new    --repo <path> --arbiter claude|codex [--title <text>] [--mode research] [--out <folder>]
 node committee.mjs round  --dir <judgement folder> --round N --improved yes|no   (research, from round 3)
 node committee.mjs round  --dir <judgement folder> [--round N] [--timeout 90m]
-node committee.mjs finish --dir <judgement folder>
+node committee.mjs finish --dir <judgement folder> [--revise | --approve]   (research: the Writer loop)
 node committee.mjs status --dir <judgement folder>
 node committee.mjs stop   --dir <judgement folder>
 node committee.mjs exp    --dir <judgement folder> --seat c1|c2 --name <slug> [--timeout 30m] [--cwd <folder>] -- <command>

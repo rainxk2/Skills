@@ -27,8 +27,16 @@ your job is to find out, try things, and measure, not only to read.
   `handoff.md` and `evidence.md` still go in your round folder.
 - You run unattended with a shell, the web and your skills. Install whatever you need (packages,
   toolchains such as Lean, models). Prefer installing inside your work folder (a virtual
-  environment, local packages). For anything installed outside it, add one line to the installed
-  list your prompt names: what, the command, your seat and round. Nobody is there to ask.
+  environment, local packages). Nobody is there to ask.
+- **Tested environment.** For every tool, library, language or model you use, add one line with
+  its version to the environment file your prompt names: `- Python 3.12.4`, `- opencv-python 4.10.0`.
+  Add `[system-wide]` to anything you installed outside your work folder:
+  `- Lean 4.15.0 (elan) [system-wide]`. The report's Tested environment section is built from it.
+- **Credible sources only.** Rest a claim only on research papers (journals, conferences, arXiv),
+  official documentation, the project's own repository (code, issues and releases by its
+  maintainers), standards, and official benchmark results. Never on Reddit, forums, Q&A sites,
+  social media, personal or Medium-style blogs, SEO pages, or a tool maker's own blog posts and
+  marketing. The runner fails a note citing a forum or social site; the checker fails the rest.
 - **Browsing.** Use the ego-browser skill in the ego lite Profile your prompt names, never another
   Profile. Read and browse only: never sign in, submit a form, post, comment, buy, or change a
   setting on any site. It still runs on the user's own connection. If ego lite is not available,
@@ -44,14 +52,35 @@ your job is to find out, try things, and measure, not only to read.
   record, or one changed after it, is marked failed. A Lean proof counts when `exp` shows it
   compiling with exit code 0.
 - **Round 1** researches the topic: what is known, the methodologies worth testing, and a proposal
-  for the metrics that would show which one is best and the format to compare them in (a table, a
-  graph, ...), with the reason for each. Do not run the full comparison yet.
-- **From round 2** the methodologies, metrics and format are fixed in the metrics file your prompt
-  names. Test each methodology on exactly those metrics, and say how you tested it so another
-  member could repeat it. If a graph helps, make the image in your work folder with an experiment
-  and cite the run that made it.
+  for the target metrics that would show which one is best (one or more, with a target value and
+  the reason for each) and the format to compare them in (a table, a graph, ...). Do not run the
+  full comparison yet. If the sources already settle the question (a simple lookup), say so.
+- **From round 2** the targets, methodologies, metrics and format are fixed in the metrics file
+  your prompt names. Try to beat the best result so far (it is in your handoff and the round
+  document). One round may test several methodologies. Measure exactly those metrics, and say how
+  you tested so another member could repeat it.
+- **When no methodology exists, develop one.** Connect what the sources establish, step by step,
+  into a method of your own, then test it like any other. Record the reasoning as a Derived note
+  (see handoff.md below). For math, write the argument in Lean and show it compiling through `exp`.
 - Your evidence.md ends with your recommendation, how you tested each methodology, and your results
   in the fixed format, every number cited to its run output.
+
+### Attempts
+
+Each methodology you try, in any round, is one attempt folder in your work folder:
+`attempts/<short-id>/` (for example `attempts/r2-tesseract/`). The next member in your seat reads
+them, and the user gets every one, so keep failed attempts too. Each holds:
+
+- `attempt.json`: `{"round": 2, "method": "Tesseract 5 with adaptive threshold", "status": "ok", "metrics": {"f1-score": 47.1, "accuracy": 88.0}}`.
+  `status` is `ok` or `failed` (it could not be run or measured). `metrics` uses the metric names
+  from the metrics file, as plain numbers (no `%`), and only numbers a cited run output shows.
+- `attempt.md`, your report on it, with these headings: `## Method`, `## Why we tried it`,
+  `## Where the idea came from` (a cited source, or "developed by the members" with the Derived
+  note), `## How it was tested`, `## Results` (a table of the target metrics, every number cited to
+  its run output, like `work/c1/runs/004-tesseract.txt:12`), `## What we learned`,
+  `## What to try next`.
+- `code/` (the code that ran), `proof/` (Lean files, if any) and `figures/` (graphs made by an
+  experiment from recorded numbers).
 
 ## From round 2
 
@@ -92,6 +121,20 @@ the Arbiter does not. Each item is a heading with field lines:
   `../document.md`. Put no other words on the Source line: say how you searched on the `How:` line. Items without a source, or citing lines
   that do not exist, are marked failed.
 - A `- Ruled out:` item needs a `- How:` line saying how you ruled it out.
+- A method or result you worked out yourself is a Derived item. Its `- Source:` line cites the
+  premises (credible sources, verified notes, or run outputs), and a `- Steps:` line, followed by
+  numbered steps, gives the reasoning from those premises to the conclusion. The checker follows
+  each step, so leave none out. For math, cite the Lean proof's compiling run too.
+
+```markdown
+### Weighting the two detectors by recall beats either alone
+- Source: work/c1/sources/paper-a.md:40-52; work/c1/runs/006-recall.txt:3-9
+- Derived: a combined detector, new
+- Steps:
+  1. Paper A shows the errors of detectors X and Y are independent (paper-a.md:40-52).
+  2. Run 006 measured recall 0.81 for X and 0.77 for Y (006-recall.txt:3-9).
+  3. With independent errors, weighting by recall lowers the combined miss rate below either one.
+```
 - A checker from another model family checks each new item and adds a `- Check:` line. Never write
   a `- Check:` line yourself.
 - Copy forward, unchanged, the items from your handoff that still hold: an unchanged item keeps its

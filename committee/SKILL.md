@@ -229,8 +229,10 @@ review, `finish` tells you so; rewrite the verdict as `conditional`, naming the 
 
 Research mode keeps everything above (two fresh members per round, checked handoffs, word-for-word
 positions, the audit) and changes what the members do and what you write at the end. Members
+use credible sources only: papers, official documentation, the project's own repository, standards
+and official benchmarks; never forums, social media, blogs or a tool maker's own blog posts. Members
 browse the web, install what they need and run experiments on this computer, unattended. You
-still never research or run anything yourself.
+still never research or run anything yourself, apart from the plotting script in step 5.
 
 1. **Ask, then start.** Ask your questions as in section 1, then start with `--mode research`.
    `--repo` is optional: give it when the question is about a folder, otherwise leave it out. The
@@ -248,49 +250,93 @@ still never research or run anything yourself.
    methodologies worth testing, and a proposal for the metrics that would show which one is best
    and the format to compare them in (a table, a graph, ...), each with its reason. The
    `## Evidence` list is optional; when you give one, it works as in section 2.
-3. **Ask the user for the target.** After round 1, stop and ask the user. From the members'
-   proposals, suggest the metrics to target, a target value for each (for example "accuracy at
-   least 90%"; there can be several, such as accuracy and F1), and why. Wait for the answer; the user decides. Then write `metrics.md` in the
-   judgement folder: the methodologies to test, each metric and exactly how it is measured, the
-   target the user chose, and the format of the Performance section. The runner refuses round 2
-   without it, and stops the judgement if it changes once round 2 has started.
-4. **Later rounds measure and improve.** From round 2, the members test the methodologies against
-   `metrics.md` (they are given its path) and try to reach the target. After every round, compare
-   the results with the target and with the best result so far, from either member:
-   - The target can be several metrics (for example accuracy and F1). It is **reached** only when
-     every target metric meets its value. A round **improved** when any target metric beat its
-     best value so far.
+3. **Ask the user for the targets.** After round 1, stop and ask the user. From the members'
+   proposals, suggest the metrics to target (one or more, for example accuracy and F1), a target
+   value for each, and why. Wait for the answer; the user decides. Two other endings are possible
+   here, and you offer them when they fit:
+   - **The sources settle it.** For a simple lookup (what a law says, which option a standard
+     requires), offer to finish now. If the user agrees, write the report with `target: none`.
+   - **Nothing to measure.** Some research has no metric (a design question, a survey of options).
+     Then the targets are `none`, and the research ends on agreement or when a round moves nothing,
+     as in section 5.
+
+   Then write `metrics.md` in the judgement folder. It starts with a block of fields holding the
+   targets in the user's order, then says the methodologies to test, exactly how each metric is
+   measured, and the format of the comparison:
+
+   ```markdown
+   ---
+   targets: f1-score >= 90; accuracy >= 95
+   ---
+   ```
+
+   (`targets: none` when nothing is measured.) The runner refuses round 2 without it, and stops the
+   judgement if it changes once round 2 has started.
+4. **Later rounds measure and improve.** From round 2, the members test methodologies against
+   `metrics.md` and try to reach the targets. One round can test several methodologies; each is
+   one attempt folder (`work/<seat>/attempts/<id>/`, with `attempt.json`, the member's report in
+   `attempt.md`, and `code/`, `proof/`, `figures/`), and the runner lists each round's attempts and
+   their numbers. When no methodology exists, members may develop their own (a "Derived" note,
+   checked step by step; Lean for math). After every round, compare the results with the targets
+   and with the best result so far, from either member:
+   - The target is **reached** only when every target metric meets its value. A round **improved**
+     when any target metric beat its best value so far.
    - **Target reached:** stop right away and write the report.
    - **Not yet:** write the next document. Give the best result so far and how it was reached
      (quote the member's words), and ask both members to beat it. Position A/B are optional in
-     research rounds; use them when the members genuinely disagree (a different recommendation, or
-     results that contradict each other), and then the round 3 questions apply as usual.
-   - Start each round from round 3 with `--improved yes` if the round before beat the best result
-     so far, or `--improved no` if it did not. After **3 rounds in a row** with no improvement, the
-     runner refuses the next round: stop and write the report with the best result reached.
+     research rounds; use them when the members genuinely disagree, and then the round 3 questions
+     apply as usual.
+   - With targets, start each round from round 3 with `--improved yes` if the round before beat the
+     best result so far, or `--improved no` if it did not. After **3 rounds in a row** with no
+     improvement, the runner refuses the next round: stop and write the report with the best
+     result reached.
 
    There is no `needs-evidence` in research mode: when a test would settle something, ask for it in
    the next round, because the members can run it themselves. Research rounds have no time limit,
    so a round can run for hours: let it run.
-5. **The report.** Write `verdict.md` with the same block of fields (status `converged`,
-   `no-real-disagreement`, `conditional`, `failed-procedural` or `stopped`; `rounds:` is just the
-   number of rounds run), plus `target: reached` or `target: not reached`. If it was not reached,
-   say so in the Recommendation and give the best result reached. Then these sections in this
+5. **The figures.** With targets, make the graphs yourself from the recorded numbers only (the
+   `metrics` in each `attempt.json`, which the members cited to run outputs). You may write and run
+   a small plotting script for this; it is the one thing you run. Put the images in `figures/` in
+   the judgement folder: one graph comparing every methodology tried on the target metrics, and
+   detail graphs only for the methodology you recommend (a member's own figures from its attempt
+   folder may be copied in). The graphs of the others stay in their attempt folders.
+6. **The report.** It reads like a research journal, progressing round by round, with no dates.
+   Write `verdict.md` with the same block of fields (status `converged`, `no-real-disagreement`,
+   `conditional`, `failed-procedural` or `stopped`; `rounds:` is just the number of rounds run),
+   plus `target: reached`, `target: not reached`, or `target: none`. Then these sections, in this
    order:
-   - `## Recommendation`: what to use, and when another option would be the better choice.
-   - `## Methodologies tested`: each methodology and how it was tested, so it could be repeated.
-   - `## Performance`: the results in the format `metrics.md` fixed. Every number must come from
-     an experiment output (`work/<seat>/runs/...`) and appear in a claim that cites it. When a
-     member made a graph image, copy it into `figures/` in the judgement folder and link it as
-     `figures/<name>.png`.
-   - `## Claims`, as in section 6. Cite the run outputs and the saved pages (`work/<seat>/sources/...`)
-     the members cited.
+   - `## The question`: the question, the targets and why the user chose them.
+   - `## Outcome`: up front, whether the targets were reached, the best result and the methodology
+     that reached it, and the comparison graph (`![All methodologies](figures/comparison.png)`).
+     With targets, the runner refuses a report without a graph in `figures/`.
+   - `## Journal`: round 1's research, then each round as `### Round N`, and in it each attempt as
+     `#### <method>`: the method, why it was tried, where the idea came from (a cited source, or
+     "new, developed by the members" for a Derived method), how it was tested, a results table of
+     the target metrics, what was learned, and what was tried next. Point to its attempt folder.
+     This is the story of what the members went through; take it from their attempt reports.
+   - `## Conclusion`: the recommendation, when another methodology would be the better choice, and
+     the detail graphs of the recommended one.
+   - `## Claims`, as in section 6. Every number in the report must appear in a claim that cites its
+     run output (`work/<seat>/runs/...`); cite the saved pages (`work/<seat>/sources/...`) too.
 
-   Do not write an "Installed on your PC" section: the runner adds it from what the members
-   recorded. Run `finish`. It audits every claim, then copies the report to
-   `research-NNN-<title>/report.md` in the folder you started from, with `figures/` beside it. Tell
-   the user where it is, what it recommends, anything installed on their computer, and any claim
-   the audit did not mark "Supported".
+   Do not write a "Tested environment" section: the runner adds it (the machine and the versions
+   the members recorded, including anything installed system-wide), before the audit.
+7. **The Writer.** Run `finish`. It audits every claim, adds the Tested environment, then a Writer
+   (a separate seat) polishes your report and writes a Korean version, with technical terms kept in
+   English. The runner checks that every number, citation and figure survived. Then you compare
+   both drafts with your report (`writing/source.md`): if a fact, a result or a recommendation
+   changed meaning, or the Korean says something the English does not, list each change in
+   `writing/feedback.md` and run `finish --revise`. When nothing changed, run `finish --approve`.
+   After 3 drafts that still change facts, the next `--revise` ships your own version, unpolished,
+   with a note.
+8. **The folder.** On approval the runner builds `research-NNN-<title>/` in the folder you started
+   from: `report.md`, `report.docx` and `report.pdf` in English, the same as `report.ko.*` in
+   Korean, `figures/`, and `work/` with one folder per attempt named by its scores, round and
+   method (`f1-score-47.1_accuracy-88__r2-tesseract`, `failed__r3-...`; by method only when nothing
+   was measured), each with its report, code, proofs, figures and the run outputs it cites, plus
+   `work/rounds/` with every round's raw files. Tell the user where it is, what it recommends,
+   anything the Tested environment says was installed system-wide, any claim the audit did not
+   mark "Supported", and any problem the runner listed (for example a missing PDF).
 
 ## When something fails
 

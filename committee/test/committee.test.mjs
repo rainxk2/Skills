@@ -1,5 +1,5 @@
 // End-to-end tests of the runner with fake `claude` and `codex` executables. Run with:
-//   node --test committee/test/
+//   node --test committee/test/committee.test.mjs
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkCitations, checkQuotes, checkVerdict, citedRefs, claims, parseHandoff, parseVerdict, splitLines } from "../lib/checks.mjs";
+import { checkCitations, checkQuotes, checkVerdict, citedRefs, claims, notCredible, parseHandoff, parseMetrics, parseVerdict, splitLines } from "../lib/checks.mjs";
+import { attemptName, factCheck } from "../lib/research.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const runner = path.join(here, "..", "committee.mjs");
@@ -365,12 +366,40 @@ test("plain checks", () => {
   assert.ok(checkVerdict(parseVerdict("---\nstatus: needs-evidence\nrounds: 1 of 5\ndecided-by: x\nsize: big\n---\n## Claims\n1. a (x/y.md)\n")).some((p) => /size must be/.test(p)));
 });
 
-const researchVerdict = (extra = "") =>
-  `---\nstatus: converged\nrounds: 2\ntarget: reached\ndecided-by: agreement. Both measured Method A best.\n---\n\nUse Method A.\n\n## Recommendation\n\nMethod A.\n\n## Methodologies tested\n\nMethod A, run as a benchmark.\n\n## Performance\n\n| Method | Accuracy |\n| --- | --- |\n| A | 0.91 |\n\n![chart](figures/chart.png)\n${extra}\n## Claims\n\n1. Method A scored 0.91 (work/c1/runs/002-bench-r2.txt:4).\n`;
+const researchVerdict = ({ target = "reached", figure = true, extra = "" } = {}) =>
+  `---\nstatus: converged\nrounds: 2\ntarget: ${target}\ndecided-by: agreement. Both measured Method A best.\n---\n\n# Best OCR method\n\nUse Method A.\n\n## The question\n\nWhich OCR method reads receipts best? Target: accuracy >= 90.\n\n## Outcome\n\nMethod A scored 0.91.\n${figure ? "\n![All methods](figures/comparison.png)\n" : ""}\n## Journal\n\n### Round 1\n\nThe members read the docs.\n\n### Round 2\n\n#### Method A\n\n| Method | Accuracy |\n| --- | --- |\n| A | 0.91 |\n\n## Conclusion\n\nMethod A.\n${extra}\n## Claims\n\n1. Method A scored 0.91 (work/c1/runs/002-bench-r2.txt:4).\n`;
+const hasPandoc = spawnSync("sh", ["-c", "command -v pandoc"]).status === 0;
+const hasChrome = spawnSync("sh", ["-c", "command -v google-chrome || command -v chromium || command -v chromium-browser"]).status === 0;
 
-test("research mode: metrics fixed after round 1, recorded runs, saved pages, report copied", () => {
-  const s = sandbox();
-  s.scenario({ urlOnly: ["c2-r1"], forgedRun: ["c2-r1"], editRun: ["c2-r2"] });
+test("research checks: credible sources, Derived steps, metrics targets, attempt names, the Writer's fact check", () => {
+  const item = (extra) => ({ sources: ["https://www.reddit.com/r/ocr/1"], ruledOut: false, how: false, derived: false, steps: false, ...extra });
+  assert.match(checkCitations(item(), { research: true }), /reddit\.com is not a credible source/);
+  assert.equal(notCredible("https://arxiv.org/abs/2401.1"), null);
+  assert.equal(notCredible("https://user.medium.com/post"), "user.medium.com");
+  assert.match(checkCitations(item({ sources: ["src/a.js"], derived: true }), {}), /Derived" without a "Steps:"/);
+  const h = parseHandoff("### Own method\n- Source: a.md:1\n- Derived: new\n- Steps:\n  1. x\n");
+  assert.equal(h.items[0].derived && h.items[0].steps, true);
+  assert.deepEqual(parseMetrics("---\ntargets: F1 score >= 90; accuracy >= 95%\n---\n").targets, [{ name: "f1-score", op: ">=", value: 90 }, { name: "accuracy", op: ">=", value: 95 }]);
+  assert.deepEqual(parseMetrics("---\ntargets: none\n---\n").targets, []);
+  assert.equal(parseMetrics("# no block").ok, false);
+  assert.match(parseMetrics("---\ntargets: fast please\n---\n").problem, /must look like/);
+  const targets = parseMetrics("---\ntargets: f1-score >= 90; accuracy >= 95\n---\n").targets;
+  assert.equal(attemptName({ round: 2, method: "Tesseract 5 + threshold", status: "ok", metrics: { "F1 score": 47.1, accuracy: 88 } }, targets), "f1-score-47.1_accuracy-88__r2-tesseract-5-threshold");
+  assert.equal(attemptName({ round: 2, method: "X", status: "ok", metrics: { accuracy: 88 } }, targets), "f1-score-na_accuracy-88__r2-x");
+  assert.equal(attemptName({ round: 3, method: "X", status: "failed" }, targets), "failed__r3-x");
+  assert.equal(attemptName({ round: 3, method: "X", status: "ok" }, []), "r3-x");
+  const src = "# T\n\nScored 0.91 and 12 ms.\n\n![g](figures/a.png)\n\n## Claims\n\n1. It scored 0.91 (work/c1/runs/001-a.txt:4).\n";
+  assert.deepEqual(factCheck(src, src.replace("Scored", "It got"), "en"), []);
+  const lost = factCheck(src, "# T\n\nScored well.\n\n## Claims\n\n1. It scored 0.91.\n", "en");
+  assert.match(lost.join("\n"), /lost these numbers: 12/);
+  assert.match(lost.join("\n"), /lost these citations: work\/c1\/runs\/001-a.txt:4/);
+  assert.match(lost.join("\n"), /dropped these figures/);
+  assert.deepEqual(factCheck(src, "", "ko"), ["ko is missing or empty"]);
+});
+
+test("research mode: targets after round 1, attempts, recorded runs, saved pages, the Writer, the output folder", () => {
+  const s = sandbox({ writer: "sonnet" });
+  s.scenario({ urlOnly: ["c2-r1"], forgedRun: ["c2-r1"], editRun: ["c2-r2"], writerDropsNumberOnce: true });
   const out = path.join(s.root, "started-here");
   mkdirSync(out);
   const r = s.run("new", "--mode", "research", "--arbiter", "claude", "--title", "Best OCR method", "--out", out);
@@ -381,6 +410,7 @@ test("research mode: metrics fixed after round 1, recorded runs, saved pages, re
   const r1 = s.run("round", "--dir", dir, "--round", "1");
   assert.equal(r1.ok, true, r1.lines.join("\n"));
   assert.match(r1.next, /metrics\.md/);
+  assert.match(r1.next, /offer to finish now/);
   assert.deepEqual(r1.failures, { c1: 0, c2: 2 }, "a bare URL and a typed run output both fail");
   const h2 = read(dir, "round-1", "c2", "handoff.md");
   assert.match(h2, /### Only a link[\s\S]*failed R1 \(runner\): a web page is cited without its saved copy/);
@@ -399,32 +429,62 @@ test("research mode: metrics fixed after round 1, recorded runs, saved pages, re
   assert.ok(checkers.find((c) => c.family === "codex").args.includes("sandbox_workspace_write.network_access=true"));
   assert.ok(!checkers.find((c) => c.family === "claude").args.includes("Bash"), "but it gets no shell");
 
-  // Round 2 needs metrics.md, and metrics.md is fixed once round 2 starts.
+  // Round 2 needs metrics.md with a targets line, and metrics.md is fixed once round 2 starts.
   write(path.join(dir, "round-2", "document.md"), "# Measure\n\nTest Method A and Method B on accuracy.\n");
   assert.match(s.run("round", "--dir", dir, "--round", "2").lines[0], /metrics\.md is missing/);
   write(path.join(dir, "metrics.md"), "# Metrics\n\n- Accuracy on 50 receipts, as a table.\n");
+  assert.match(s.run("round", "--dir", dir, "--round", "2").lines[0], /targets: line/);
+  write(path.join(dir, "metrics.md"), "---\ntargets: accuracy >= 90\n---\n# Metrics\n\n- Accuracy on 50 receipts, as a table.\n");
   const r2 = s.run("round", "--dir", dir, "--round", "2");
   assert.equal(r2.ok, true, r2.lines.join("\n"));
+  assert.match(r2.lines.join("\n"), /Attempts this round: 2 \(C1 1, C2 1\)/);
+  assert.match(r2.next, /work\/c1\/attempts/);
   assert.match(read(dir, "round-2", "c1", "evidence.md"), /Metrics from .*metrics\.md/);
   assert.match(read(dir, "round-2", "c2", "handoff.md"), /### Method A scores 0.87[\s\S]*\d{3}-bench-r2.txt changed after the runner recorded it/);
 
-  // needs-evidence and missing sections are refused.
-  write(path.join(dir, "verdict.md"), "---\nstatus: needs-evidence\nrounds: 2 of 5\ndecided-by: x\n---\n\n## Claims\n\n1. a (metrics.md)\n");
+  // needs-evidence, missing sections, a written Tested environment and a missing graph are refused.
+  write(path.join(dir, "verdict.md"), "---\nstatus: needs-evidence\nrounds: 2 of 5\ndecided-by: x\n---\n\n## Tested environment\n\nx\n\n## Claims\n\n1. a (metrics.md)\n");
   const bad = s.run("finish", "--dir", dir);
   assert.equal(bad.ok, false);
   assert.match(bad.lines.join("\n"), /research mode has no evidence run/);
-  assert.match(bad.lines.join("\n"), /needs a "## Methodologies tested" section/);
-
-  write(path.join(dir, "figures", "chart.png"), "png");
+  assert.match(bad.lines.join("\n"), /needs a "## Journal" section/);
+  assert.match(bad.lines.join("\n"), /the runner adds it/);
+  write(path.join(dir, "verdict.md"), researchVerdict({ figure: false }));
+  assert.match(s.run("finish", "--dir", dir).lines.join("\n"), /needs its comparison graph/);
   write(path.join(dir, "verdict.md"), researchVerdict());
+  assert.match(s.run("finish", "--dir", dir).lines.join("\n"), /these figures do not exist: figures\/comparison.png/);
+  assert.equal(s.run("finish", "--dir", dir, "--approve").ok, false, "--approve comes after the Writer");
+
+  write(path.join(dir, "figures", "comparison.png"), "png");
   const fin = s.run("finish", "--dir", dir);
   assert.equal(fin.ok, true, fin.lines.join("\n"));
-  const report = path.join(out, "research-001-best-ocr-method", "report.md");
-  assert.match(fin.next, new RegExp(report.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-  const text = readFileSync(report, "utf8");
-  assert.match(text, /## Installed on your PC\n\n- lean4 toolchain \(elan\), C1 round 1\n\n## Audit/, "the runner adds the install list before the audit");
-  assert.match(text, /1\. Supported/);
-  assert.ok(existsSync(path.join(out, "research-001-best-ocr-method", "figures", "chart.png")));
+  assert.match(fin.next, /--approve/);
+  assert.match(fin.lines.join("\n"), /keep every number, citation and figure/);
+  const writers = s.calls().filter((c) => c.role === "report writer");
+  assert.equal(writers.length, 2, "a draft that lost a number is retried once by the runner");
+  assert.ok(writers[0].args.includes("dontAsk") && writers[0].args.includes("Skill") && !writers[0].args.includes("Bash"));
+  const source = read(dir, "writing", "source.md");
+  assert.match(source, /^# Best OCR method\n\n> Status: converged · Target: reached · Rounds: 2 · Audit: 1 supported/);
+  assert.match(source, /## Tested environment[\s\S]*### Machine[\s\S]*### Software and versions[\s\S]*- Lean 4\.15\.0 \(elan\)\n[\s\S]*### Installed system-wide during this research\n\n- Lean 4\.15\.0 \(elan\)\n\n## Audit/);
+  assert.equal((source.match(/node\.js 22\.11\.0/gi) || []).length, 1, "the same tool from both seats is listed once");
+  assert.match(s.run("finish", "--dir", dir).next, /--approve/, "a plain finish only repeats the next step");
+
+  const done = s.run("finish", "--dir", dir, "--approve");
+  assert.equal(done.ok, true, done.lines.join("\n"));
+  const folder = path.join(out, "research-001-best-ocr-method");
+  assert.equal(done.out, folder);
+  assert.match(read(folder, "report.md"), /Method A is the one to use\./);
+  assert.match(read(folder, "report.ko.md"), /^# 연구 보고서/);
+  assert.ok(!/^---\nstatus/.test(read(folder, "report.md")), "the field block does not ship");
+  if (hasPandoc) assert.ok(existsSync(path.join(folder, "report.docx")) && existsSync(path.join(folder, "report.ko.docx")), done.lines.join("\n"));
+  if (hasPandoc && hasChrome) assert.ok(existsSync(path.join(folder, "report.pdf")) && existsSync(path.join(folder, "report.ko.pdf")), done.lines.join("\n"));
+  assert.ok(existsSync(path.join(folder, "figures", "comparison.png")));
+  const best = path.join(folder, "work", "accuracy-91__r2-method-a");
+  assert.match(read(best, "report.md"), /## Results/);
+  assert.ok(existsSync(path.join(best, "code", "bench.js")) && existsSync(path.join(best, "runs", "002-bench-r2.txt")) && !existsSync(path.join(best, "attempt.md")));
+  assert.ok(existsSync(path.join(folder, "work", "accuracy-87__r2-method-a", "report.md")));
+  for (const f of ["round-1/document.md", "round-2/c1/evidence.md", "metrics.md", "verdict.md", "runs.jsonl", "c1/sources/docs.md", "c2/runs/001-bench-r1.txt"]) assert.ok(existsSync(path.join(folder, "work", "rounds", f)), f);
+  assert.match(read(dir, "verdict.md"), /^---\n[\s\S]*done: true/);
   assert.ok(!existsSync(path.join(dir, "run.json")));
 
   // Changing metrics.md after round 2 started ends a judgement.
@@ -432,41 +492,109 @@ test("research mode: metrics fixed after round 1, recorded runs, saved pages, re
   const dir3 = r3.dir;
   write(path.join(dir3, "round-1", "document.md"), "# Q\n\nx\n");
   assert.equal(s.run("round", "--dir", dir3, "--round", "1").ok, true);
-  write(path.join(dir3, "metrics.md"), "# Metrics\n\n- speed\n");
+  write(path.join(dir3, "metrics.md"), "---\ntargets: speed >= 3\n---\n");
   write(path.join(dir3, "round-2", "document.md"), "# Measure\n");
   assert.equal(s.run("round", "--dir", dir3, "--round", "2").ok, true);
-  write(path.join(dir3, "metrics.md"), "# Metrics\n\n- accuracy instead\n");
+  write(path.join(dir3, "metrics.md"), "---\ntargets: accuracy >= 90\n---\n");
   write(path.join(dir3, "round-3", "document.md"), "# Measure\n\n## Position A\n\n> C1 measured Method A at accuracy 0.91\n\n## Position B\n\n> C2 measured Method A at accuracy 0.87\n");
   assert.match(s.run("round", "--dir", dir3, "--round", "3", "--improved", "yes").lines[0], /metrics.md changed after round 2 started/);
 });
 
-test("research mode has no round limit and stops after 3 rounds in a row without improvement", () => {
-  const s = sandbox({ maxRounds: 3 });
+test("research mode has no round limit, stops after 3 rounds in a row without improvement, and ships the Arbiter's version when the Writer is stuck", () => {
+  const s = sandbox({ maxRounds: 3, writer: "haiku" });
+  s.scenario({ writerKeepsChanging: true, badAttempt: ["c1-r4"] });
   const r = s.run("new", "--mode", "research", "--arbiter", "claude", "--out", s.root);
   assert.match(r.lines[1], /No round limit/);
   const dir = r.dir;
   write(path.join(dir, "round-1", "document.md"), "# Q\n");
   assert.match(s.run("round", "--dir", dir, "--round", "1").next, /ask the user: suggest which metrics to target/);
-  write(path.join(dir, "metrics.md"), "# Metrics\n\n- accuracy, target at least 90%\n");
+  write(path.join(dir, "metrics.md"), "---\ntargets: accuracy >= 95\n---\n");
   const go = (n, ...extra) => {
     write(path.join(dir, `round-${n}`, "document.md"), "# Beat the best result\n");
     return s.run("round", "--dir", dir, "--round", String(n), ...extra);
   };
-  assert.match(go(2).next, /compare the results with the target/);
+  assert.match(go(2).next, /compare their numbers with the targets/);
   assert.match(go(3).lines[0], /--improved yes or --improved no/);
-  for (const [n, imp] of [[3, "yes"], [4, "yes"], [5, "no"], [6, "no"], [7, "yes"], [8, "no"], [9, "no"]]) assert.equal(go(n, "--improved", imp).ok, true, `round ${n} runs (past maxRounds 3)`);
+  for (const [n, imp] of [[3, "yes"], [4, "yes"], [5, "no"], [6, "no"], [7, "yes"], [8, "no"], [9, "no"]]) {
+    const res = go(n, "--improved", imp);
+    assert.equal(res.ok, true, `round ${n} runs (past maxRounds 3)`);
+    if (n === 4) assert.match(res.lines.join("\n"), /Warning: work\/c1\/attempts\/broken: attempt.json is missing/);
+  }
   const stop = go(10, "--improved", "no");
   assert.equal(stop.ok, false);
   assert.match(stop.lines[0], /Rounds 7 to 9 brought no improvement/);
   assert.match(stop.next, /target: not reached/);
+  write(path.join(dir, "figures", "comparison.png"), "png");
   write(path.join(dir, "verdict.md"), researchVerdict().replace("target: reached\n", ""));
-  assert.match(s.run("finish", "--dir", dir).lines.join("\n"), /needs target: reached or target: not reached/);
-  write(path.join(dir, "verdict.md"), researchVerdict().replace("target: reached", "target: not reached"));
-  assert.equal(s.run("finish", "--dir", dir).ok, true);
+  assert.match(s.run("finish", "--dir", dir).lines.join("\n"), /needs target: reached, target: not reached, or target: none/);
+  write(path.join(dir, "verdict.md"), researchVerdict({ target: "not reached" }));
+  const fin = s.run("finish", "--dir", dir);
+  assert.equal(fin.ok, true, fin.lines.join("\n"));
+  assert.match(fin.lines.join("\n"), /2 more revisions allowed/);
+  assert.match(s.run("finish", "--dir", dir, "--revise").lines[0], /There is no .*feedback\.md/);
+  for (let i = 0; i < 2; i += 1) {
+    write(path.join(dir, "writing", "feedback.md"), "The recommendation changed from Method A to Method B.\n");
+    assert.equal(s.run("finish", "--dir", dir, "--revise").ok, true);
+  }
+  write(path.join(dir, "writing", "feedback.md"), "Still Method B.\n");
+  const shipped = s.run("finish", "--dir", dir, "--revise");
+  assert.equal(shipped.ok, true, shipped.lines.join("\n"));
+  assert.match(shipped.lines.join("\n"), /stuck after 3 drafts/);
+  assert.equal(s.calls().filter((c) => c.role === "report writer").length, 3);
+  const folder = shipped.out;
+  const report = read(folder, "report.md");
+  assert.match(report, /Arbiter's own version, unpolished/);
+  assert.match(report, /Use Method A\./);
+  assert.match(read(folder, "report.ko.md"), /참고/);
+  assert.ok(existsSync(path.join(folder, "writing")) === false && existsSync(path.join(dir, "writing", "feedback-1.md")));
+  assert.ok(existsSync(path.join(folder, "work", "failed__r3-method-a")), "a failed attempt keeps its folder");
+  assert.ok(existsSync(path.join(folder, "work", "unsorted", "c1-broken")), "an attempt without attempt.json is kept as unsorted");
+  assert.ok(existsSync(path.join(folder, "work", "accuracy-87__r9-method-a")));
+});
+
+test("research mode: nothing to measure, an early finish after round 1, and a stopped research", () => {
+  const s = sandbox({ writer: "haiku" });
+  const out = path.join(s.root, "here");
+  mkdirSync(out);
+  // A simple lookup: the sources settle it in round 1, so there are no targets and no graph.
+  const a = s.run("new", "--mode", "research", "--arbiter", "claude", "--title", "Lookup", "--out", out).dir;
+  write(path.join(a, "round-1", "document.md"), "# Q\n");
+  assert.equal(s.run("round", "--dir", a, "--round", "1").ok, true);
+  write(path.join(a, "verdict.md"), researchVerdict({ target: "none", figure: false }));
+  assert.equal(s.run("finish", "--dir", a).ok, true);
+  const early = s.run("finish", "--dir", a, "--approve");
+  assert.equal(early.ok, true, early.lines.join("\n"));
+  assert.ok(existsSync(path.join(early.out, "report.md")) && existsSync(path.join(early.out, "work", "rounds", "round-1")));
+
+  // targets: none — no --improved, the research ends on agreement, and folders are named by method.
+  const b = s.run("new", "--mode", "research", "--arbiter", "claude", "--title", "Survey", "--out", out).dir;
+  write(path.join(b, "round-1", "document.md"), "# Q\n");
+  s.run("round", "--dir", b, "--round", "1");
+  write(path.join(b, "metrics.md"), "---\ntargets: none\n---\n");
+  write(path.join(b, "round-2", "document.md"), "# Compare\n");
+  assert.match(s.run("round", "--dir", b, "--round", "2").next, /Nothing is measured/);
+  write(path.join(b, "round-3", "document.md"), "# Compare\n");
+  assert.equal(s.run("round", "--dir", b, "--round", "3").ok, true, "no --improved without targets");
+  assert.equal(s.run("stop", "--dir", b).ok, true);
+  const writersBefore = s.calls().filter((c) => c.role === "report writer").length;
+  write(path.join(b, "verdict.md"), "---\nstatus: stopped\nreason: the user stopped it\n---\n\n# Survey\n\nStopped after round 3.\n");
+  const st = s.run("finish", "--dir", b);
+  assert.equal(st.ok, true, st.lines.join("\n"));
+  assert.equal(s.calls().filter((c) => c.role === "report writer").length, writersBefore, "a stopped research skips the Writer");
+  assert.match(read(st.out, "report.md"), /> Status: stopped[\s\S]*## Tested environment/);
+  assert.ok(existsSync(path.join(st.out, "work", "r2-method-a")) && existsSync(path.join(st.out, "work", "r2-method-a-2")), "same names get -2");
+  assert.ok(existsSync(path.join(b, "run.json")), "run.json is kept when a research is stopped");
+
+  // Research needs a Writer seat.
+  const cfgFile = path.join(s.env.COMMITTEE_HOME, "config.json");
+  writeFileSync(cfgFile, JSON.stringify({ ...JSON.parse(read(cfgFile)), writer: null }));
+  const none = s.run("new", "--mode", "research", "--arbiter", "claude", "--out", out);
+  assert.equal(none.ok, false);
+  assert.match(none.next, /Writer card/);
 });
 
 test("exp keeps the runner's own options apart from the command, and refuses decision judgements", () => {
-  const s = sandbox();
+  const s = sandbox({ writer: "haiku" });
   const dir = start(s);
   // s.run puts --json last, which would land in the command; exp takes it before the --.
   const exp = (...a) => {
