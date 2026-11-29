@@ -3,12 +3,18 @@
 //   paseo  runs the agent as a Paseo agent through the `paseo` CLI
 // Every agent is new: nothing is resumed, so no agent carries memory from one round to the next.
 import { spawn, spawnSync } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { createWriteStream, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { expandHome } from "./config.mjs";
 
 const live = new Set();
+let tracker = null;
+
+// The runner records every agent it starts in run.json, so `stop` from another shell can kill them.
+export function trackStarts(fn) {
+  tracker = fn;
+}
 
 // Kills every agent this process started. Called on Ctrl-C and by `stop`.
 export function killAll() {
@@ -63,18 +69,12 @@ function agentEnv(spec, env) {
   return out;
 }
 
-// Where an agent of this spec reads its skills from.
-export function skillRoots(spec, env = process.env) {
-  const home = spec.home
-    ? path.resolve(expandHome(spec.home))
-    : spec.family === "claude"
-      ? env.CLAUDE_CONFIG_DIR || path.join(homedir(), ".claude")
-      : env.CODEX_HOME || path.join(homedir(), ".codex");
-  return [path.join(home, "skills"), path.join(homedir(), ".agents", "skills")];
-}
-
-export function hasSkill(spec, name, env = process.env) {
-  return skillRoots(spec, env).some((root) => existsSync(path.join(root, name, "SKILL.md")));
+// Claude permission rules match absolute paths in POSIX form, starting with "//"; on Windows
+// C:\Users\x becomes /c/Users/x. The relative "./**" rule alone was not always honoured for new files.
+function rulePath(dir) {
+  const abs = path.resolve(dir).replace(/\\/g, "/");
+  const drive = /^([A-Za-z]):\/(.*)$/.exec(abs);
+  return drive ? `/${drive[1].toLowerCase()}/${drive[2]}` : abs;
 }
 
 // Permission profiles. "analyst" reads anything and writes only its own working folder; "tester"
@@ -84,13 +84,12 @@ function cliArgs(spec, { profile, cwd, addDirs }) {
     const args = ["-p", "--model", spec.model, "--no-session-persistence"];
     if (spec.effort) args.push("--effort", spec.effort);
     if (profile === "tester") {
-      args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash", "Skill");
+      args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash", "PowerShell");
     } else {
       args.push(
         "--permission-mode", "dontAsk",
-        "--allowedTools", "Read", "Grep", "Glob", "Skill", "Edit(./**)", "Write(./**)",
-        "Bash(mv evidence.draft.md evidence.md)",
-        ...["log", "show", "blame", "diff"].flatMap((g) => [`Bash(git ${g} *)`, `Bash(git -C * ${g} *)`]),
+        // Edit rules also cover Write. No shell: members only read and write files.
+        "--allowedTools", "Read", "Grep", "Glob", "Edit(./**)", `Edit(/${rulePath(cwd)}/**)`,
       );
     }
     for (const d of addDirs) args.push("--add-dir", d);
@@ -123,6 +122,7 @@ function startProcess(cmd, args, { cwd, env, stdin, logFile }) {
   child.stdin.on("error", () => {});
   child.stdin.end(stdin || "");
   live.add(child);
+  if (tracker && child.pid) tracker(child.pid);
   return { child, log };
 }
 
@@ -151,7 +151,6 @@ function waitExit(child, log, timeoutMs) {
 function runCli(spec, opts) {
   const args = cliArgs(spec, opts);
   const { child, log } = startProcess(binary(spec.family, opts.env), args, { cwd: opts.cwd, env: agentEnv(spec, opts.env), stdin: opts.prompt, logFile: opts.logFile });
-  if (opts.onStart) opts.onStart({ pid: child.pid });
   return waitExit(child, log, opts.timeoutMs);
 }
 
@@ -168,7 +167,6 @@ async function runPaseo(spec, opts) {
   const { child, log } = startProcess(binary("paseo", opts.env), args, { cwd: opts.cwd, env: agentEnv(spec, opts.env), logFile: opts.logFile });
   let out = "";
   child.stdout.on("data", (d) => (out += d));
-  if (opts.onStart) opts.onStart({ pid: child.pid });
   const ended = await waitExit(child, log, opts.timeoutMs + 60000);
   rmSync(promptFile, { force: true });
   const id = (/"agentId"\s*:\s*"([^"]+)"/.exec(out) || [])[1];
@@ -180,7 +178,7 @@ async function runPaseo(spec, opts) {
   return /"status"\s*:\s*"timeout"/.test(out) ? { status: "timeout" } : ended;
 }
 
-// opts: { launcher, role, name, title, label, cwd, prompt, profile, addDirs, timeoutMs, env, onStart }
+// opts: { launcher, name, title, label, cwd, prompt, profile, addDirs, timeoutMs, env }
 // Returns { status: "exited" | "timeout" | "error", code?, detail?, logFile }.
 export async function runAgent(spec, opts) {
   const env = opts.env || process.env;

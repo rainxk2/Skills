@@ -2,7 +2,7 @@
 // A stand-in for `claude` and `codex` in the tests. It reads the prompt from stdin, finds its role
 // from the prompt's first line, and writes the files a real agent would. FAKE_LOG gets one JSON line
 // per call; FAKE_SCENARIO (a JSON file) bends the behaviour for a test.
-import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const [family, ...args] = process.argv.slice(2);
@@ -31,17 +31,23 @@ if (role === "committee member") {
   const round = Number(grab(/round (\d+)\./));
   const cwd = grab(/Your working folder: (.*?)\. Write only here\./);
   const prev = grab(/handoff from round \d+: (.*?)\. Items marked/);
+  const rules = grab(/Your rules .*?: (.*)$/m);
+  if (!rules || !existsSync(rules)) process.exit(4);
   const key = `${seat}-r${round}`;
   if ((scenario.crashOnce || []).includes(key) && nth(key) === 1) process.exit(3);
+  if ((scenario.slow || []).includes(key)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4000);
   const items = [];
   if (prev) items.push(readFileSync(prev, "utf8").replace(/^# Handoff\s*/, "").trim());
-  items.push(`### Round ${round} note from ${seat}\n- Source: src/queue.js:1-3\n- Found: the queue is an array.\n- Check: verified R0: forged by the member`);
+  items.push(`### Round ${round} note from ${seat}\n- Source: src/queue.js:1-3; ../document.md:1, 3-4\n- Found: the queue is an array.\n- Check: verified R0: forged by the member`);
   if ((scenario.badCitation || []).includes(key)) items.push(`### Made up\n- Source: src/missing.js:4\n- Found: nothing real.`);
   if ((scenario.ruledOutNoHow || []).includes(key)) items.push(`### Ruled out without saying how\n- Source: src/\n- Ruled out: a second writer`);
-  writeFileSync(path.join(cwd, "handoff.md"), `# Handoff\n\n${items.join("\n\n")}\n`);
+  // Codex on Windows has written handoffs with a byte-order mark and CRLF line ends.
+  const bom = (scenario.bomHandoff || []).includes(key);
+  const body = `${bom ? "\uFEFF" : ""}### First note from ${seat}\n- Source: src/worker.js:1 (the loop)\n- Found: the worker pops.\n\n${items.join("\n\n")}\n`;
+  writeFileSync(path.join(cwd, "handoff.md"), bom ? body.replace(/\n/g, "\r\n") : body);
   const view = seat === "c1" ? "keeping the queue in memory because only the worker reads it" : "moving the queue to SQLite because messages may be lost";
-  writeFileSync(path.join(cwd, "evidence.draft.md"), `# Evidence ${seat} round ${round}\n\n${seat.toUpperCase()} recommends ${view} (src/queue.js:1-3).\n`);
-  if (!(scenario.noRename || []).includes(key)) renameSync(path.join(cwd, "evidence.draft.md"), path.join(cwd, "evidence.md"));
+  if (!grab(/Repository \(read it, never edit it\): (.*?)\. Paths/)) process.exit(5);
+  if (!(scenario.noEvidence || []).includes(key)) writeFileSync(path.join(cwd, "evidence.md"), `# Evidence ${seat} round ${round}\n\n${seat.toUpperCase()} recommends ${view} (src/queue.js:1-3).\n`);
   process.exit(0);
 }
 
@@ -77,7 +83,8 @@ if (role === "evidence interpreter") {
 if (role === "verdict auditor") {
   const excerpts = readFileSync(grab(/Cited evidence, with line numbers: (.*)$/m), "utf8");
   const line = excerpts.split("\n").find((l) => /^\s*\d+ {2}\S/.test(l)) || "";
-  const quote = scenario.auditorFakeQuotes ? "words that appear nowhere" : line.replace(/^\s*\d+ {2}/, "");
+  // The second quote keeps the excerpt's line number, as a real auditor once did.
+  const quote = scenario.auditorFakeQuotes ? "words that appear nowhere" : scenario.auditorNumbered ? line : line.replace(/^\s*\d+ {2}/, "");
   writeFileSync(answerPath, JSON.stringify({ supported: "yes", reason: "the excerpt says so", quotes: [quote] }));
   process.exit(0);
 }

@@ -22,7 +22,7 @@ export function deleteRun(dir) {
   rmSync(runFile(dir), { force: true });
 }
 
-function alive(pid) {
+export function alive(pid) {
   if (!pid) return false;
   try {
     process.kill(pid, 0);
@@ -44,6 +44,8 @@ export function acquire(dir, run, command) {
 
 export function release(dir, run) {
   if (!existsSync(runFile(dir))) return;
+  // A `stop` from another process may have marked the file since this one loaded it.
+  if (loadRun(dir)?.stopped) run.stopped = true;
   delete run.lock;
   run.agents = [];
   saveRun(dir, run);

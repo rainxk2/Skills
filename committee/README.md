@@ -17,16 +17,18 @@ cd Skills/committee
 node install.mjs
 ```
 
-This copies two skills, `committee` and `committee-member`, into `~/.claude/skills` and
-`~/.codex/skills` (and into `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and every `home` folder in the
-config), then creates `~/.committee/config.json` from `config.example.json` if you have none.
+This copies the `committee` skill into `~/.claude/skills` and `~/.codex/skills` (and into
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME` when they are set), then creates `~/.committee/config.json`
+from `config.example.json` if you have none. Only the Arbiter uses the installed skill. Members
+are told by the runner to read `member.md` from the same folder, so an older `committee-member`
+skill left on the computer is ignored and a seat with its own `home` needs nothing installed.
 
 - `node install.mjs --check` changes nothing and reports what is installed, whether the config is
   valid, and whether the `claude` and `codex` commands are found.
 - An older committee skill (the one with `spawn-round.mjs`) is kept unless you run
   `node install.mjs --replace-old`. The `orchestration` and `arbiter-loop` skills in this repo
   still call the old one, so replace it only when you no longer need those.
-- Run the installer again after you pull changes, or after you add a new `home` to the config.
+- Run the installer again after you pull changes.
 
 ## Use
 

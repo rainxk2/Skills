@@ -1,7 +1,7 @@
 // End-to-end tests of the runner with fake `claude` and `codex` executables. Run with:
 //   node --test committee/test/
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -85,7 +85,7 @@ function start(s, title = "queue") {
 
 test("a full judgement: rounds, handoff checks, evidence run, bonus round, audit", () => {
   const s = sandbox();
-  s.scenario({ crashOnce: ["c1-r1"], badCitation: ["c2-r1"], ruledOutNoHow: ["c2-r1"] });
+  s.scenario({ crashOnce: ["c1-r1"], badCitation: ["c2-r1"], ruledOutNoHow: ["c2-r1"], bomHandoff: ["c2-r1"] });
   const dir = start(s);
   assert.match(dir, /judgement-001$/);
 
@@ -98,19 +98,22 @@ test("a full judgement: rounds, handoff checks, evidence run, bonus round, audit
   const h2 = read(dir, "round-1", "c2", "handoff.md");
   assert.match(h2, /failed R1 \(runner\): cited file not found: src\/missing.js/);
   assert.match(h2, /failed R1 \(runner\): says "ruled out" without a "How:" line/);
-  assert.ok(!existsSync(path.join(dir, "round-1", "c1", "evidence.draft.md")));
+  assert.match(h2, /### First note from c2\n- Source: src\/worker.js:1 \(the loop\)\n- Found: the worker pops.\n- Check: verified R1/, "a first heading after a byte-order mark is still checked");
 
   const calls1 = s.calls();
   const members = calls1.filter((c) => c.role === "committee member");
   assert.equal(members.length, 3, "C1 crashed once and was restarted");
   const claudeMember = members.find((c) => c.family === "claude");
   assert.ok(claudeMember.args.includes("dontAsk"));
-  assert.ok(claudeMember.args.includes("Write(./**)"));
+  assert.ok(claudeMember.args.includes("Edit(./**)"));
+  assert.ok(!claudeMember.args.some((a) => a.startsWith("Bash")), "members get no shell");
+  assert.ok(claudeMember.args.includes(`Edit(/${path.join(dir, "round-1", "c1")}/**)`), "the seat folder is also allowed by absolute path");
   const codexMember = members.find((c) => c.family === "codex");
   assert.ok(!codexMember.args.includes("--add-dir"), "a Codex member gets no extra writable folder");
   assert.ok(codexMember.args.includes("service_tier=fast"));
   assert.ok(codexMember.args.includes("features.fast_mode=true"));
   assert.ok(!claudeMember.args.includes("--settings"), "Claude fast mode is never turned on");
+  assert.ok(!claudeMember.args.includes("Skill"), "members read their rules from the runner, not from an installed skill");
   assert.equal(claudeMember.args[claudeMember.args.indexOf("--model") + 1], "claude-opus-5-5");
   const checkers = calls1.filter((c) => c.role === "handoff checker");
   assert.deepEqual(checkers.map((c) => c.family).sort(), ["claude", "codex"], "each seat is checked by the other family");
@@ -129,7 +132,7 @@ test("a full judgement: rounds, handoff checks, evidence run, bonus round, audit
   const r2 = s.run("round", "--dir", dir, "--round", "2");
   assert.equal(r2.ok, true, r2.lines.join("\n"));
   const h21 = read(dir, "round-2", "c1", "handoff.md");
-  assert.match(h21, /### Round 1 note from c1\n- Source: src\/queue.js:1-3\n- Found: the queue is an array.\n- Check: verified R1/, "a carried item keeps its mark");
+  assert.match(h21, /### Round 1 note from c1\n- Source: src\/queue.js:1-3; ..\/document.md:1, 3-4\n- Found: the queue is an array.\n- Check: verified R1/, "a carried item keeps its mark");
   assert.match(h21, /### Round 2 note from c1[\s\S]*- Check: verified R2/);
   const checker2 = s.calls().filter((c) => c.role === "handoff checker").length;
   assert.equal(checker2, 4);
@@ -218,6 +221,7 @@ test("changed evidence stops the judgement; the round limit holds", () => {
   write(path.join(dir2, "round-2", "document.md"), positions(C1, C2));
   const r = s.run("round", "--dir", dir2, "--round", "2");
   assert.match(r.lines[0], /changed or vanished after round 1/);
+  assert.match(s.run("status", "--dir", dir2).next, /failed-procedural/, "a changed-evidence refusal ends the judgement");
 });
 
 test("a dropped evidence path, a skipped round and a stop are refused cleanly", () => {
@@ -233,9 +237,27 @@ test("a dropped evidence path, a skipped round and a stop are refused cleanly", 
   assert.equal(s.run("finish", "--dir", dir).ok, true);
 });
 
-test("a member that never renames its draft is restarted, then the round fails", () => {
+test("stop during a round kills the members and restarts none", async () => {
   const s = sandbox();
-  s.scenario({ noRename: ["c2-r1"] });
+  s.scenario({ slow: ["c1-r1", "c2-r1"] });
+  const dir = start(s);
+  const round = spawn(process.execPath, [runner, "round", "--dir", dir, "--round", "1"], { env: s.env, stdio: ["ignore", "pipe", "ignore"] });
+  let out = "";
+  round.stdout.on("data", (d) => (out += d));
+  const ended = new Promise((resolve) => round.on("close", resolve));
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(s.run("stop", "--dir", dir).ok, true);
+  await ended;
+  assert.match(out, /Round 1 was stopped\.\nnext: write verdict.md with status stopped/, "the stopped round still answers its caller");
+  await new Promise((r) => setTimeout(r, 3500));
+  assert.equal(s.calls().filter((c) => c.role === "committee member").length, 2, "no member was restarted after stop");
+  assert.ok(!existsSync(path.join(dir, "round-1", "c1", "evidence.md")), "the killed member never finished");
+  assert.match(s.run("round", "--dir", dir, "--round", "1").lines[0], /it was stopped/);
+});
+
+test("a member that never writes its evidence is restarted, then the round fails", () => {
+  const s = sandbox();
+  s.scenario({ noEvidence: ["c2-r1"] });
   const dir = start(s);
   const r = s.run("round", "--dir", dir, "--round", "1");
   assert.equal(r.ok, false);
@@ -248,12 +270,23 @@ test("checker and auditor quotes that are not in the files do not count", () => 
   s.scenario({ checkerFakeQuotes: true, auditorFakeQuotes: true });
   const dir = start(s);
   const r = s.run("round", "--dir", dir, "--round", "1");
-  assert.deepEqual(r.failures, { c1: 1, c2: 1 });
+  assert.deepEqual(r.failures, { c1: 2, c2: 2 });
   assert.match(read(dir, "round-1", "c1", "handoff.md"), /failed R1: the checker's quotes were not found/);
   write(path.join(dir, "verdict.md"), "---\nstatus: converged\nrounds: 1 of 5\ndecided-by: agreement. Both agree.\n---\n\n## Claims\n\n1. The worker pops (src/worker.js).\n");
   const fin = s.run("finish", "--dir", dir);
   assert.match(read(dir, "verdict.md"), /1\. Unconfirmed/);
   assert.equal(fin.ok, true);
+});
+
+test("an auditor quote that keeps the line number still counts", () => {
+  const s = sandbox();
+  s.scenario({ auditorNumbered: true });
+  const dir = start(s);
+  assert.equal(s.run("round", "--dir", dir, "--round", "1").ok, true);
+  write(path.join(dir, "verdict.md"), "---\nstatus: converged\nrounds: 1 of 5\ndecided-by: agreement. Both agree.\n---\n\n## Claims\n\n1. The worker pops (src/worker.js:1-2).\n");
+  const fin = s.run("finish", "--dir", dir);
+  assert.equal(fin.ok, true, fin.lines.join("\n"));
+  assert.match(read(dir, "verdict.md"), /1\. Supported/);
 });
 
 test("a needs-build test ends as a reason to write conditional", () => {
@@ -296,6 +329,7 @@ test("config: named models, Claude fast locked off, fast needs the cli launcher"
   assert.equal(check({ checkers: { claude: "luna-subscription", codex: "haiku" } }).ok, true, "Luna can still run on the subscription");
   let r = check({ models: { ...base.models, opus: { ...base.models.opus, fast: true } } });
   assert.match(r.lines.join("\n"), /models.opus.fast must be false: fast mode is not available for Claude models/);
+  assert.equal(r.lines.filter((l) => /fast must be false/.test(l)).length, 1, "a model's problem is reported once, not once per role");
   r = check({ seats: { c1: "gemini", c2: "astra" } });
   assert.match(r.lines.join("\n"), /seats.c1 names "gemini", which is not in models/);
   r = check({ launcher: "paseo" });
@@ -305,9 +339,10 @@ test("config: named models, Claude fast locked off, fast needs the cli launcher"
 });
 
 test("plain checks", () => {
-  assert.deepEqual(splitLines("src/a.ts:12-30"), { file: "src/a.ts", start: 12, end: 30 });
-  assert.deepEqual(splitLines("src/a.ts#L5-L9"), { file: "src/a.ts", start: 5, end: 9 });
-  assert.deepEqual(splitLines("C:\\x\\a.ts:4"), { file: "C:\\x\\a.ts", start: 4, end: 4 });
+  assert.deepEqual(splitLines("src/a.ts:12-30"), { file: "src/a.ts", start: 12, end: 30, ranges: [[12, 30]] });
+  assert.deepEqual(splitLines("src/a.ts#L5-L9"), { file: "src/a.ts", start: 5, end: 9, ranges: [[5, 9]] });
+  assert.deepEqual(splitLines("C:\\x\\a.ts:4"), { file: "C:\\x\\a.ts", start: 4, end: 4, ranges: [[4, 4]] });
+  assert.deepEqual(splitLines("../document.md:5-6, 17-18"), { file: "../document.md", start: 5, end: 18, ranges: [[5, 6], [17, 18]] });
   const s = sandbox();
   const ctx = { repo: s.repo, dir: s.root };
   const items = parseHandoff("# H\n\n### A\n- Source: src/queue.js:3\n- Found: x\n\n### B\n- Source: src/queue.js:9\n\n### C\n- Found: nothing\n\n### D\n- Source: src/; cmd: rg push\n- Ruled out: a writer\n- How: rg push, 1 result\n").items;
