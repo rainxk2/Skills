@@ -15,7 +15,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseVerdict, planStatus, readIfExists } from "../committee/lib/checks.mjs";
-import { FAMILIES, expandHome, loadConfig } from "../committee/lib/config.mjs";
+import { FAMILIES, expandHome, loadConfig, resolveRole } from "../committee/lib/config.mjs";
 import { killAll, killTree, runAgent, trackStarts } from "../committee/lib/launch.mjs";
 import { alive, pad } from "../committee/lib/state.mjs";
 import { loadOrchestration } from "../orchestration/lib/config.mjs";
@@ -56,12 +56,10 @@ export function loadLoop(env = process.env) {
   const loop = { ...LOOP_DEFAULTS, ...raw };
   const errors = [];
   const models = loaded.config.models || {};
-  if (loop.lead && typeof loop.lead === "object") loop.lead = { ...loop.lead };
-  else if (typeof loop.lead === "string" && models[loop.lead]) loop.lead = { ...models[loop.lead], name: loop.lead };
-  else {
+  if (loop.lead === null || loop.lead === undefined || loop.lead === "") {
     errors.push(`loop.lead must name a model from models (${Object.keys(models).join(", ") || "none listed"}): the model that leads each Orchestration run`);
     loop.lead = null;
-  }
+  } else loop.lead = resolveRole(loop.lead, models, "loop.lead", errors);
   if (loop.lead && !FAMILIES.includes(loop.lead.family)) errors.push('loop.lead must be a "claude" or "codex" model');
   if (!Number.isInteger(loop.maxJudgements) || loop.maxJudgements < 1 || loop.maxJudgements > 10) errors.push("loop.maxJudgements must be a whole number from 1 to 10");
   if (errors.length) return { ok: false, file: loaded.file, errors };

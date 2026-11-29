@@ -395,10 +395,14 @@ test("config: named models, Claude fast locked off, fast needs the cli launcher"
     return s.run("new", "--repo", s.repo, "--arbiter", "claude");
   };
   assert.equal(check({}).ok, true);
+  let r;
   assert.equal(check({ checker: "luna-subscription" }).ok, true, "Luna can still run on the subscription");
   assert.equal(check({ checker: "opus", auditor: "opus" }).ok, true, "picking a model never blocks, even the Arbiter's own family");
+  assert.equal(check({ seats: { c1: { use: "astra", effort: "low", fast: false }, c2: "astra" } }).ok, true, "a role can set its own reasoning and Fast");
+  r = check({ seats: { c1: { use: "opus", fast: true }, c2: "astra" } });
+  assert.match(r.lines.join("\n"), /seats.c1.fast must be false/, "a role's own Fast is still checked");
   assert.equal(check({ checker: undefined, checkers: { claude: "luna", codex: "haiku" } }).ok, true, "an old per-family config still loads");
-  let r = check({ models: { ...base.models, opus: { ...base.models.opus, fast: true } } });
+  r = check({ models: { ...base.models, opus: { ...base.models.opus, fast: true } } });
   assert.match(r.lines.join("\n"), /models.opus.fast must be false: fast mode is not available for Claude models/);
   assert.equal(r.lines.filter((l) => /fast must be false/.test(l)).length, 1, "a model's problem is reported once, not once per role");
   r = check({ seats: { c1: "gemini", c2: "astra" } });

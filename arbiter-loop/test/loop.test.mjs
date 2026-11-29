@@ -168,7 +168,7 @@ test("research mode cannot join a Loop, and the Loop needs a lead model", () => 
   const s = sandbox({ lead: "nobody" });
   const r = s.loop("new", "--repo", s.repo, "--arbiter", "claude", "--title", "x");
   assert.equal(r.ok, false);
-  assert.match(r.lines.join("\n"), /loop\.lead must name a model/);
+  assert.match(r.lines.join("\n"), /loop\.lead (must name a model|names "nobody", which is not in models)/);
   const research = s.committee("new", "--mode", "research", "--arbiter", "claude", "--loop", s.root);
   assert.equal(research.ok, false);
 });
