@@ -300,7 +300,7 @@ async function checkHandoff(ctx, seat) {
     let reply = null;
     for (let attempt = 0; attempt < 2 && !reply && !stopped(dir, run); attempt += 1) {
       rmSync(answerPath, { force: true });
-      await runAgent(cfg.checkers[cfg.seats[seat].family], {
+      await runAgent(cfg.checker, {
         launcher: cfg.launcher,
         name: `j${pad(run.judgement)}-r${n}-${seat}-check-${attempt}`,
         title: `Committee j${pad(run.judgement)} check ${seat.toUpperCase()} R${n}`,

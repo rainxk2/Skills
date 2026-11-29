@@ -1,7 +1,7 @@
 ---
 name: committee
 description: >-
-  Judge a plan or a technical question with two fresh, independent members per round, cross-family
+  Judge a plan or a technical question with two fresh, independent members per round, fresh
   checks of their notes, verbatim positions, an optional evidence run, and a per-claim audit of
   the verdict. Research mode instead investigates an open question: members browse, run
   experiments on this computer, and the result is a research report with a recommendation and
@@ -207,7 +207,7 @@ node <skill>/committee.mjs finish --dir <judgement folder>
 ```
 
 `finish` checks the fields and the plan (you get 3 retries), then has every claim audited by a
-fresh model from the other family than you. Each claim gets `Supported`, `Partly supported`,
+fresh auditor model. Each claim gets `Supported`, `Partly supported`,
 `Not supported`, `Unconfirmed` (the auditor's quotes were not found, so its answer does not count)
 or `Not checked` (no citation, or the cited files are missing).
 
@@ -240,7 +240,7 @@ the verdict after the test.
 
 `finish` then runs the evidence run itself: a fresh agent prepares the test in a throwaway copy of
 the repository, the runner runs it and records the raw output in `evidence-run/output.txt`, and a
-model from the other family reads the output against your meanings. The result goes into
+fresh checker model reads the output against your meanings. The result goes into
 `evidence-run/test.md`.
 
 After it, there is **one** extra round, outside the round limit. Write its `document.md` with the

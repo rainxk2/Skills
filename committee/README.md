@@ -1,9 +1,9 @@
 # Committee
 
 A second opinion that argues with itself. You give the Committee a plan or a technical question
-about a repository. Two fresh agents from different model families study it on their own, a
+about a repository. Two fresh agents study it on their own, a
 script checks their work, and the chat you started it from (the **Arbiter**) writes a verdict.
-A model from the other family then audits each of the verdict's claims. Nothing in the repository
+A fresh auditor model then audits each of the verdict's claims. Nothing in the repository
 is changed.
 
 It runs anywhere Node 18+ and the `claude` and/or `codex` command-line tools are installed. Paseo is
@@ -52,10 +52,10 @@ does not know which model sits in which seat. Set `COMMITTEE_CONFIG` to use anot
 | `testTimeout`   | `10m`              | How long the evidence-run command may run. No limit in an Arbiter Loop judgement.                         |
 | `judgementsDir` | `~/Documents/Committee` | Where judgements are written. `COMMITTEE_JUDGEMENTS` also sets it.                                  |
 | `browserProfiles` | `{"c1": "Committee Seat 1", "c2": "Committee Seat 2"}` | Research mode: the ego lite Profile each seat browses in, one per seat. Keep them signed out of every site. |
-| `models`        |                    | Every model you can use, by a short name. The roles below pick from it.                                  |
-| `seats.c1`, `seats.c2` |             | The two members. Use one Claude and one Codex model for independent views.                               |
-| `checkers.claude`, `checkers.codex` | | Checks a seat's handoff notes. `checkers.claude` checks the Claude seat, so it must be a Codex model, and the other way round. |
-| `auditors.claude`, `auditors.codex` | | Audits the verdict. `auditors.claude` is used when the Arbiter is Claude, so it must be a Codex model. Use a strong model. |
+| `models`        |                    | Every model you can use, by a short name. The roles below pick from it. `cost` (optional) is a relative price: the settings screen lists models from most to least expensive. |
+| `seats.c1`, `seats.c2` |             | The two members. Any models; two families tend to give more independent views.                           |
+| `checker`       |                    | Checks each seat's handoff notes, and reads the evidence-run output. Any model.                         |
+| `auditor`       |                    | Audits the verdict. Any model; use a strong one. A model from another company than the Arbiter tends to catch more, but nothing requires it. |
 | `tester`        |                    | Prepares the evidence-run test in a throwaway copy of the repository.                                    |
 | `writer`        | `null`             | Research mode: polishes the final report and writes its Korean version. Any family. Research mode needs it. |
 | `humanizerSkill` | `""`              | Research mode: a skill the Writer uses so the report does not read as machine-written. Empty: none.       |
@@ -106,7 +106,7 @@ Check the model names against what your `claude` and `codex` accept before the f
    document. Each writes `evidence.md` (its answer, with a file and line for every claim) and
    `handoff.md` (research notes for the next member in its seat).
 3. **Handoff check.** The runner rejects any note with no source, a source that does not exist, or a
-   "ruled out" with no "how". A fresh checker from the other family then checks each new note
+   "ruled out" with no "how". A fresh checker then checks each new note
    against the repository, quoting the lines it used; the runner confirms the quotes exist and
    writes `- Check: verified` or `- Check: failed` under the note. Verified notes keep their mark
    in later rounds.
@@ -121,7 +121,7 @@ Check the model names against what your `claude` and `codex` accept before the f
    something are settled by the growth rule.
 7. **Verdict.** The Arbiter writes `verdict.md` with a `## Plan` (numbered items, each `agreed:`
    or `waiting:` on the user, each naming the claims it rests on) and a numbered `## Claims` list,
-   each citing its files, and runs `finish`. A strong model from the other family than the Arbiter
+   each citing its files, and runs `finish`. The auditor
    audits each claim alone, against only the lines it cites; answers whose quotes are not found do
    not count. If a claim under an agreed item is not Supported, the Arbiter gets one fix of that
    claim's wording or citation and only it is audited again; an item still resting on a weak claim
@@ -136,7 +136,7 @@ When the disagreement comes down to something a test can show, the Arbiter write
 1. makes a throwaway `git worktree` of the repository,
 2. has a fresh tester agent prepare the test and name the command,
 3. runs the command itself and saves the raw output,
-4. has a model from the other family read the output against the meanings decided in advance,
+4. has the checker read the output against the meanings decided in advance,
 5. deletes the worktree.
 
 One extra round follows with the result, and the Arbiter rules by the meaning it decided. There is

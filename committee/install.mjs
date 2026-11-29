@@ -121,7 +121,7 @@ if (!loaded.ok) {
   problems += 1;
 } else {
   const c = loaded.config;
-  const used = new Set([c.seats.c1, c.seats.c2, c.checkers.claude, c.checkers.codex, c.auditors.claude, c.auditors.codex, c.tester, c.writer].filter(Boolean).map((s) => s.family));
+  const used = new Set([c.seats.c1, c.seats.c2, c.checker, c.auditor, c.tester, c.writer].filter(Boolean).map((s) => s.family));
   if (!c.writer) say("note    no writer set: research mode needs one (choose it in the Arbiter panel's Committee tab)");
   const bins = c.launcher === "paseo" ? ["paseo"] : [...used];
   for (const fam of bins) {

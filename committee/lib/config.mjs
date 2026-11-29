@@ -40,6 +40,8 @@ function checkAgent(spec, where, errors) {
   if (spec.auth !== undefined && !["subscription", "api"].includes(spec.auth)) errors.push(`${where}.auth must be "subscription" or "api"`);
   if (spec.home !== undefined && typeof spec.home !== "string") errors.push(`${where}.home must be a folder path`);
   if (spec.env !== undefined && (typeof spec.env !== "object" || Array.isArray(spec.env))) errors.push(`${where}.env must be an object of NAME: value`);
+  // Only the settings screen reads cost: it lists models from most to least expensive.
+  if (spec.cost !== undefined && !(typeof spec.cost === "number" && spec.cost >= 0)) errors.push(`${where}.cost must be a number of 0 or more`);
   if (spec.args !== undefined && !(Array.isArray(spec.args) && spec.args.every((a) => typeof a === "string"))) errors.push(`${where}.args must be a list of strings`);
 }
 
@@ -78,13 +80,22 @@ export function loadConfig(env = process.env) {
     return models[ref] ? { ...models[ref] } : null;
   };
   const roles = [];
-  for (const [group, keys] of [["seats", ["c1", "c2"]], ["checkers", FAMILIES], ["auditors", FAMILIES]]) {
-    config[group] = { ...(config[group] || {}) };
-    for (const key of keys) {
-      const named = typeof config[group][key] === "string";
-      config[group][key] = pick(config[group][key], `${group}.${key}`);
-      roles.push([config[group][key], `${group}.${key}`, named]);
-    }
+  config.seats = { ...(config.seats || {}) };
+  for (const key of ["c1", "c2"]) {
+    const named = typeof config.seats[key] === "string";
+    config.seats[key] = pick(config.seats[key], `seats.${key}`);
+    roles.push([config.seats[key], `seats.${key}`, named]);
+  }
+  // One checker and one auditor, any family. Picking a model never blocks: a checker from another
+  // company tends to catch more, so the example config sets one, but the user decides.
+  // COMPAT(per-family-roles): old configs had checkers/auditors keyed by family; remove after 2027-03-01.
+  const legacy = (group) => config[group] && typeof config[group] === "object" ? config[group].claude ?? config[group].codex : undefined;
+  for (const key of ["checker", "auditor"]) {
+    if (config[key] === undefined) config[key] = legacy(`${key}s`);
+    delete config[`${key}s`];
+    const named = typeof config[key] === "string";
+    config[key] = pick(config[key], key);
+    roles.push([config[key], key, named]);
   }
   const testerNamed = typeof config.tester === "string";
   config.tester = pick(config.tester, "tester");
@@ -114,12 +125,6 @@ export function loadConfig(env = process.env) {
   }
   // A role that names a model was checked under models.<name>; only inline ones are checked here.
   for (const [spec, where, named] of roles) if (!named) checkAgent(spec, where, errors);
-  for (const family of FAMILIES) {
-    for (const group of ["checkers", "auditors"]) {
-      const spec = config[group] && config[group][family];
-      if (spec && spec.family === family) errors.push(`${group}.${family} must be a ${otherFamily(family)} model: it checks ${family} work, so it comes from the other family`);
-    }
-  }
   return errors.length ? { ok: false, file, errors } : { ok: true, file, config };
 }
 
@@ -138,6 +143,3 @@ export function judgementsRoot(config, env = process.env) {
   return existsSync(docs) ? path.join(docs, "Committee") : path.join(homedir(), ".local", "share", "committee");
 }
 
-// The checker for a seat comes from the other family: a Claude seat is checked by the model in
-// checkers.claude (a Codex model), and so on.
-export const otherFamily = (family) => (family === "claude" ? "codex" : "claude");

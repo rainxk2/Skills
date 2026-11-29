@@ -3,9 +3,9 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { FAMILIES, expandHome, loadConfig, otherFamily, parseDuration } from "../../committee/lib/config.mjs";
+import { FAMILIES, expandHome, loadConfig, parseDuration } from "../../committee/lib/config.mjs";
 
-export { FAMILIES, otherFamily, parseDuration };
+export { FAMILIES, parseDuration };
 
 export const ROLES = ["implementer", "reviewerA", "reviewerB", "merger"];
 export const MERGE_METHODS = ["squash", "merge", "rebase"];
@@ -42,15 +42,11 @@ export function loadOrchestration(env = process.env) {
     return { ...models[ref], name: ref };
   };
   for (const role of ROLES) orch[role] = pick(raw[role], role);
-  const checkers = raw.planCheckers && typeof raw.planCheckers === "object" ? raw.planCheckers : {};
-  orch.planCheckers = {};
-  for (const family of FAMILIES) {
-    orch.planCheckers[family] = pick(checkers[family], `planCheckers.${family}`);
-    if (orch.planCheckers[family] && orch.planCheckers[family].family === family) errors.push(`orchestration.planCheckers.${family} must be a ${otherFamily(family)} model: it checks the plan of a ${family} lead`);
-  }
-  const { implementer, reviewerA, reviewerB } = orch;
-  if (implementer && reviewerA && implementer.family === reviewerA.family) errors.push(`orchestration.reviewerA must be from the other family than the implementer (${implementer.family})`);
-  if (orch.crossReview && reviewerA && reviewerB && reviewerA.family === reviewerB.family) errors.push(`orchestration.reviewerB must be from the other family than reviewerA (${reviewerA.family})`);
+  // One plan checker, any family; picking a model never blocks.
+  // COMPAT(per-family-roles): old configs had planCheckers keyed by lead family; remove after 2027-03-01.
+  const old = raw.planCheckers && typeof raw.planCheckers === "object" ? raw.planCheckers.claude ?? raw.planCheckers.codex : undefined;
+  orch.planChecker = pick(raw.planChecker ?? old, "planChecker");
+  delete orch.planCheckers;
   if (typeof orch.crossReview !== "boolean") errors.push("orchestration.crossReview must be true or false");
   if (!Number.isInteger(orch.handoffCap) || orch.handoffCap < 1 || orch.handoffCap > 20) errors.push("orchestration.handoffCap must be a whole number from 1 to 20");
   if (!Number.isInteger(orch.parallel) || orch.parallel < 1 || orch.parallel > 10) errors.push("orchestration.parallel must be a whole number from 1 to 10");

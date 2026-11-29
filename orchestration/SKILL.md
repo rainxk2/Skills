@@ -1,9 +1,9 @@
 ---
 name: orchestration
 description: >-
-  Build a decided plan as separate, reviewed PRs: the lead splits the work into tasks, a model from
-  the other family checks the plan's checks, each task is built and fixed by two reviewers from
-  different families until one finds nothing to change, then merged as its own PR.
+  Build a decided plan as separate, reviewed PRs: the lead splits the work into tasks, a fresh
+  plan checker checks the plan's checks, each task is built and fixed by two reviewers until one
+  finds nothing to change, then merged as its own PR.
 user-invocable: true
 ---
 
@@ -86,7 +86,7 @@ Then run:
 node <skill>/orchestrate.mjs plan --dir <run folder>
 ```
 
-It checks the plan's format, then a model from the other family reads the request and the plan and
+It checks the plan's format, then the plan checker reads the request and the plan and
 lists checks that would not catch a wrong result. Read `plan-check.md`. Fix the plan where the
 checker is right and run `plan` again. When you are satisfied, run `build`. `build` refuses a plan
 that changed since it was last checked.
@@ -102,8 +102,8 @@ run. For each task the runner:
 
 1. makes a worktree on the task's own branch from the newest base,
 2. has the Implementer build it, then commits and runs the check commands,
-3. runs review rounds: Reviewer A (other family than the Implementer) fixes until it finds nothing,
-   then Reviewer B (other family than A) must find nothing to change. If B fixes something, it goes
+3. runs review rounds: Reviewer A fixes until it finds nothing,
+   then Reviewer B must find nothing to change. If B fixes something, it goes
    back to A. Git decides whether a reviewer changed anything. The user's handoff cap limits the
    rounds,
 4. has the Merger write the PR, opens it against the base branch and merges it. If the base moved,

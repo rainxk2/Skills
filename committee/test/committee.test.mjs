@@ -117,7 +117,8 @@ test("a full judgement: rounds, handoff checks, evidence run, bonus round, audit
   assert.ok(!claudeMember.args.includes("Skill"), "members read their rules from the runner, not from an installed skill");
   assert.equal(claudeMember.args[claudeMember.args.indexOf("--model") + 1], "claude-opus-5-5");
   const checkers = calls1.filter((c) => c.role === "handoff checker");
-  assert.deepEqual(checkers.map((c) => c.family).sort(), ["claude", "codex"], "each seat is checked by the other family");
+  assert.equal(checkers.length, 2, "each seat's notes are checked");
+  assert.ok(checkers.every((c) => c.family === "codex"), "both seats use the one checker the user picked");
   const apiChecker = checkers.find((c) => c.family === "codex");
   assert.match(apiChecker.env.CODEX_HOME, /\.codex-api$/);
   assert.equal(apiChecker.env.OPENAI_API_KEY, "set", "an api seat keeps its key");
@@ -183,7 +184,7 @@ test("a full judgement: rounds, handoff checks, evidence run, bonus round, audit
   assert.ok(!existsSync(path.join(dir, "run.json")), "run.json is deleted on a clean finish");
   assert.ok(!existsSync(path.join(dir, ".audit")));
   const auditors = s.calls().filter((c) => c.role === "verdict auditor");
-  assert.ok(auditors.every((c) => c.family === "codex"), "a Claude Arbiter is audited by Codex");
+  assert.ok(auditors.length && auditors.every((c) => c.family === "codex"), "the one auditor the user picked audits");
   const status = s.run("status", "--dir", dir);
   assert.match(status.lines[0], /This judgement is finished/);
 });
@@ -394,7 +395,9 @@ test("config: named models, Claude fast locked off, fast needs the cli launcher"
     return s.run("new", "--repo", s.repo, "--arbiter", "claude");
   };
   assert.equal(check({}).ok, true);
-  assert.equal(check({ checkers: { claude: "luna-subscription", codex: "haiku" } }).ok, true, "Luna can still run on the subscription");
+  assert.equal(check({ checker: "luna-subscription" }).ok, true, "Luna can still run on the subscription");
+  assert.equal(check({ checker: "opus", auditor: "opus" }).ok, true, "picking a model never blocks, even the Arbiter's own family");
+  assert.equal(check({ checker: undefined, checkers: { claude: "luna", codex: "haiku" } }).ok, true, "an old per-family config still loads");
   let r = check({ models: { ...base.models, opus: { ...base.models.opus, fast: true } } });
   assert.match(r.lines.join("\n"), /models.opus.fast must be false: fast mode is not available for Claude models/);
   assert.equal(r.lines.filter((l) => /fast must be false/.test(l)).length, 1, "a model's problem is reported once, not once per role");
@@ -404,8 +407,6 @@ test("config: named models, Claude fast locked off, fast needs the cli launcher"
   assert.match(r.lines.join("\n"), /seats.c2: fast mode works only with the cli launcher/);
   r = check({ browserProfiles: { c1: "Same", c2: "Same" } });
   assert.match(r.lines.join("\n"), /must be different Profiles/);
-  r = check({ checkers: { claude: "opus", codex: "haiku" } });
-  assert.match(r.lines.join("\n"), /checkers.claude must be a codex model/);
 });
 
 test("plain checks", () => {
@@ -484,9 +485,7 @@ test("research mode: targets after round 1, attempts, recorded runs, saved pages
   const codex = members.find((c) => c.family === "codex");
   assert.equal(codex.args[codex.args.indexOf("-s") + 1], "danger-full-access");
   const checkers = s.calls().filter((c) => c.role === "handoff checker");
-  assert.ok(checkers.find((c) => c.family === "claude").args.includes("WebFetch"), "a research checker may re-open cited pages");
-  assert.ok(checkers.find((c) => c.family === "codex").args.includes("sandbox_workspace_write.network_access=true"));
-  assert.ok(!checkers.find((c) => c.family === "claude").args.includes("Bash"), "but it gets no shell");
+  assert.ok(checkers.length && checkers.every((c) => c.args.includes("sandbox_workspace_write.network_access=true")), "a research checker may re-open cited pages");
 
   // Round 2 needs metrics.md with a targets line, and metrics.md is fixed once round 2 starts.
   write(path.join(dir, "round-2", "document.md"), "# Measure\n\nTest Method A and Method B on accuracy.\n");
