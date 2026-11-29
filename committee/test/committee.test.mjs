@@ -111,6 +111,7 @@ test("a full judgement: rounds, handoff checks, evidence run, bonus round, audit
   assert.ok(codexMember.args.includes("service_tier=fast"));
   assert.ok(codexMember.args.includes("features.fast_mode=true"));
   assert.ok(!claudeMember.args.includes("--settings"), "Claude fast mode is never turned on");
+  assert.ok(!claudeMember.args.includes("Skill"), "members read their rules from the runner, not from an installed skill");
   assert.equal(claudeMember.args[claudeMember.args.indexOf("--model") + 1], "claude-opus-5-5");
   const checkers = calls1.filter((c) => c.role === "handoff checker");
   assert.deepEqual(checkers.map((c) => c.family).sort(), ["claude", "codex"], "each seat is checked by the other family");
@@ -296,6 +297,7 @@ test("config: named models, Claude fast locked off, fast needs the cli launcher"
   assert.equal(check({ checkers: { claude: "luna-subscription", codex: "haiku" } }).ok, true, "Luna can still run on the subscription");
   let r = check({ models: { ...base.models, opus: { ...base.models.opus, fast: true } } });
   assert.match(r.lines.join("\n"), /models.opus.fast must be false: fast mode is not available for Claude models/);
+  assert.equal(r.lines.filter((l) => /fast must be false/.test(l)).length, 1, "a model's problem is reported once, not once per role");
   r = check({ seats: { c1: "gemini", c2: "astra" } });
   assert.match(r.lines.join("\n"), /seats.c1 names "gemini", which is not in models/);
   r = check({ launcher: "paseo" });

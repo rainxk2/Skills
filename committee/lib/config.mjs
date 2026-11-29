@@ -75,12 +75,14 @@ export function loadConfig(env = process.env) {
   for (const [group, keys] of [["seats", ["c1", "c2"]], ["checkers", FAMILIES], ["auditors", FAMILIES]]) {
     config[group] = { ...(config[group] || {}) };
     for (const key of keys) {
+      const named = typeof config[group][key] === "string";
       config[group][key] = pick(config[group][key], `${group}.${key}`);
-      roles.push([config[group][key], `${group}.${key}`]);
+      roles.push([config[group][key], `${group}.${key}`, named]);
     }
   }
+  const testerNamed = typeof config.tester === "string";
   config.tester = pick(config.tester, "tester");
-  roles.push([config.tester, "tester"]);
+  roles.push([config.tester, "tester", testerNamed]);
   if (config.launcher === "paseo") {
     for (const [spec, where] of roles) if (spec && spec.fast) errors.push(`${where}: fast mode works only with the cli launcher`);
   }
@@ -94,7 +96,8 @@ export function loadConfig(env = process.env) {
       errors.push(`${key}: ${e.message}`);
     }
   }
-  for (const [spec, where] of roles) if (typeof spec === "object") checkAgent(spec, where, errors);
+  // A role that names a model was checked under models.<name>; only inline ones are checked here.
+  for (const [spec, where, named] of roles) if (!named) checkAgent(spec, where, errors);
   for (const family of FAMILIES) {
     for (const group of ["checkers", "auditors"]) {
       const spec = config[group] && config[group][family];

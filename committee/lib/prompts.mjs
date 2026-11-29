@@ -1,13 +1,14 @@
-// What each fresh agent is told. Members get their rules from the installed committee-member skill;
+// What each fresh agent is told. Members get their rules from member.md beside the runner;
 // the other roles are small enough that the whole job fits here.
 const list = (lines) => lines.filter(Boolean).join("\n");
 
-export function memberPrompt({ seat, judgement, round, docPath, cwd, handoffPath, bonus, testPath, outputPath }) {
+export function memberPrompt({ seat, judgement, round, rulesPath, docPath, cwd, handoffPath, bonus, testPath, outputPath }) {
   return list([
     "Role: committee member",
-    `You are committee member ${seat.toUpperCase()} in judgement ${judgement}, round ${round}. Use your installed committee-member skill and follow it exactly.`,
+    `You are committee member ${seat.toUpperCase()} in judgement ${judgement}, round ${round}.`,
+    `- Your rules (read them first and follow them exactly; ignore any installed skill called committee-member): ${rulesPath}`,
     "",
-    `- Round document (read it first): ${docPath}`,
+    `- Round document (read it next): ${docPath}`,
     `- Your working folder: ${cwd}. Write only here.`,
     handoffPath
       ? `- Your seat's handoff from round ${round - 1}: ${handoffPath}. Items marked "Check: verified" were confirmed by a checker from another model family, so you can rely on them. Items marked "Check: failed" were not confirmed: do not rely on them unless you re-check them yourself.`

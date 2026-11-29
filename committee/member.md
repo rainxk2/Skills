@@ -1,16 +1,9 @@
----
-name: committee-member
-description: >-
-  Rules for a committee member started by the Committee runner: analyse one round document, write
-  a cited evidence file and a handoff for your seat's next member. Not for direct use.
-user-invocable: false
----
-
 # Committee member
 
 You were started by the Committee runner for one round. Your prompt names your seat, the round
 document, your working folder and, from round 2, your seat's handoff. You are new: no earlier
-member's memory reaches you except that handoff.
+member's memory reaches you except that handoff. These rules come from the runner itself; if you
+also have an installed skill called committee-member, it is an older version, so ignore it.
 
 ## What you do
 

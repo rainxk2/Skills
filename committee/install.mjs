@@ -1,22 +1,23 @@
 #!/usr/bin/env node
-// Installs the committee and committee-member skills for Claude and Codex, and seeds the config.
+// Installs the committee skill for Claude and Codex, and seeds the config.
 //
 //   node install.mjs                 copy both skills, create ~/.committee/config.json if missing
 //   node install.mjs --check         change nothing; report what is installed and what is missing
 //   node install.mjs --replace-old   also replace an older committee skill (one without committee.mjs)
 //
-// Skills go to ~/.claude/skills and ~/.codex/skills, plus CLAUDE_CONFIG_DIR, CODEX_HOME and every
-// `home` folder named in the config, so a seat that runs from its own home finds them too.
+// The skill goes to ~/.claude/skills and ~/.codex/skills, plus CLAUDE_CONFIG_DIR and CODEX_HOME. Only
+// the Arbiter needs it installed: members, checkers and auditors are told by the runner which files to
+// read, so a seat that runs from its own `home` needs nothing there.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { configPath, expandHome, loadConfig } from "./lib/config.mjs";
-import { binary, hasSkill } from "./lib/launch.mjs";
+import { binary } from "./lib/launch.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const sources = { committee: here, "committee-member": path.join(here, "..", "committee-member") };
+const sources = { committee: here };
 const check = process.argv.includes("--check");
 const replaceOld = process.argv.includes("--replace-old");
 const say = (line) => process.stdout.write(`${line}\n`);
@@ -26,13 +27,6 @@ function homes() {
   const out = new Set([path.join(homedir(), ".claude"), path.join(homedir(), ".codex")]);
   if (process.env.CLAUDE_CONFIG_DIR) out.add(path.resolve(expandHome(process.env.CLAUDE_CONFIG_DIR)));
   if (process.env.CODEX_HOME) out.add(path.resolve(expandHome(process.env.CODEX_HOME)));
-  const loaded = loadConfig();
-  if (loaded.ok) {
-    const c = loaded.config;
-    for (const spec of [c.seats.c1, c.seats.c2, c.checkers.claude, c.checkers.codex, c.auditors.claude, c.auditors.codex, c.tester]) {
-      if (spec.home) out.add(path.resolve(expandHome(spec.home)));
-    }
-  }
   return [...out];
 }
 
@@ -84,12 +78,6 @@ if (!loaded.ok) {
     if (r.status === 0) say(`ok      ${bin} ${String(r.stdout).trim().split("\n")[0]}`);
     else {
       say(`missing ${bin}: install it or set COMMITTEE_${fam.toUpperCase()}_BIN`);
-      problems += 1;
-    }
-  }
-  for (const seat of ["c1", "c2"]) {
-    if (!check && !hasSkill(c.seats[seat], "committee-member")) {
-      say(`missing committee-member skill for seat ${seat.toUpperCase()}`);
       problems += 1;
     }
   }

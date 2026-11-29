@@ -16,11 +16,12 @@ import { fileURLToPath } from "node:url";
 import { checkCitations, checkQuotes, checkVerdict, evidenceList, norm, parseHandoff, parseVerdict, positionQuotes, quoteIsReal, readIfExists, renderHandoff, renderVerdict, resolveFile, sha256 } from "./lib/checks.mjs";
 import { FAMILIES, judgementsRoot, loadConfig, parseDuration, seatFingerprint } from "./lib/config.mjs";
 import { audit, evidenceRun } from "./lib/finish.mjs";
-import { hasSkill, killAll, killTree, runAgent } from "./lib/launch.mjs";
+import { killAll, killTree, runAgent } from "./lib/launch.mjs";
 import { checkerPrompt, memberPrompt } from "./lib/prompts.mjs";
 import { acquire, createJudgementDir, deleteRun, evidencePath, handoffPath, lastCompleteRound, loadRun, pad, release, roundDir, roundState, saveRun, seatDir } from "./lib/state.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
+const MEMBER_RULES = path.join(path.dirname(SELF), "member.md");
 const SEATS = ["c1", "c2"];
 const RESTARTS = 3;
 const RETRIES = 3;
@@ -143,6 +144,7 @@ async function runMember(ctx, seat) {
     seat,
     judgement: run.judgement,
     round: n,
+    rulesPath: MEMBER_RULES,
     docPath: path.join(roundDir(dir, n), "document.md"),
     cwd,
     handoffPath: prevHandoff && existsSync(prevHandoff) ? prevHandoff : null,
@@ -262,9 +264,7 @@ async function cmdRound() {
   if (n > done + 1) return answer(false, [`Round ${done + 1} has not finished yet, so round ${n} cannot start.`], `run: ${cmdLine("round", dir, ` --round ${done + 1}`)}`);
   if (run.evidenceRun && !bonus) return answer(false, ["After the evidence run only its one extra round may run."], `run round ${run.evidenceRun.bonusRound}, or write verdict.md and run finish.`);
   if (n > run.maxRounds && !bonus) return answer(false, [`Round ${n} is above the round limit (${run.maxRounds}).`], `write verdict.md from what you have, then run: ${cmdLine("finish", dir)}`);
-  for (const seat of SEATS) {
-    if (!hasSkill(cfg.seats[seat], "committee-member")) return answer(false, [`The committee-member skill is not installed for the ${seat.toUpperCase()} seat's agent.`], "ask the user to run the committee installer (node install.mjs in the Skills repo's committee folder), then run this round again.");
-  }
+  if (!existsSync(MEMBER_RULES)) return answer(false, [`The member rules are missing: ${MEMBER_RULES}.`], "ask the user to reinstall the committee skill, then run this round again.");
   const docProblem = checkDocument(dir, run, n, bonus);
   saveRun(dir, run);
   if (docProblem) {

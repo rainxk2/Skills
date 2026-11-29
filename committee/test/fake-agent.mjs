@@ -31,6 +31,8 @@ if (role === "committee member") {
   const round = Number(grab(/round (\d+)\./));
   const cwd = grab(/Your working folder: (.*?)\. Write only here\./);
   const prev = grab(/handoff from round \d+: (.*?)\. Items marked/);
+  const rules = grab(/Your rules .*?: (.*)$/m);
+  if (!rules || !existsSync(rules)) process.exit(4);
   const key = `${seat}-r${round}`;
   if ((scenario.crashOnce || []).includes(key) && nth(key) === 1) process.exit(3);
   const items = [];

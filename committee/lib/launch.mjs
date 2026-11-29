@@ -3,8 +3,8 @@
 //   paseo  runs the agent as a Paseo agent through the `paseo` CLI
 // Every agent is new: nothing is resumed, so no agent carries memory from one round to the next.
 import { spawn, spawnSync } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { createWriteStream, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { expandHome } from "./config.mjs";
 
@@ -63,20 +63,6 @@ function agentEnv(spec, env) {
   return out;
 }
 
-// Where an agent of this spec reads its skills from.
-export function skillRoots(spec, env = process.env) {
-  const home = spec.home
-    ? path.resolve(expandHome(spec.home))
-    : spec.family === "claude"
-      ? env.CLAUDE_CONFIG_DIR || path.join(homedir(), ".claude")
-      : env.CODEX_HOME || path.join(homedir(), ".codex");
-  return [path.join(home, "skills"), path.join(homedir(), ".agents", "skills")];
-}
-
-export function hasSkill(spec, name, env = process.env) {
-  return skillRoots(spec, env).some((root) => existsSync(path.join(root, name, "SKILL.md")));
-}
-
 // Permission profiles. "analyst" reads anything and writes only its own working folder; "tester"
 // works inside a throwaway git worktree and may run commands there.
 function cliArgs(spec, { profile, cwd, addDirs }) {
@@ -84,11 +70,11 @@ function cliArgs(spec, { profile, cwd, addDirs }) {
     const args = ["-p", "--model", spec.model, "--no-session-persistence"];
     if (spec.effort) args.push("--effort", spec.effort);
     if (profile === "tester") {
-      args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash", "Skill");
+      args.push("--permission-mode", "acceptEdits", "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash");
     } else {
       args.push(
         "--permission-mode", "dontAsk",
-        "--allowedTools", "Read", "Grep", "Glob", "Skill", "Edit(./**)", "Write(./**)",
+        "--allowedTools", "Read", "Grep", "Glob", "Edit(./**)", "Write(./**)",
         "Bash(mv evidence.draft.md evidence.md)",
         ...["log", "show", "blame", "diff"].flatMap((g) => [`Bash(git ${g} *)`, `Bash(git -C * ${g} *)`]),
       );
