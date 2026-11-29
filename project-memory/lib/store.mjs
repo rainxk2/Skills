@@ -1,8 +1,8 @@
 // One project memory per repo: Documents/.arbiter-memory/<repo folder name>/memory.md.
 //
 // The file is Markdown that agents read as it is. Only this module writes it, so the layout below is
-// the whole format. The Arbiter panel in Paseo reads and writes the same file with its own copy of
-// these rules (committee-plugin/server/memory.ts): change both together.
+// the whole format. The Memory section in Paseo reads and writes the same file with its own copy of
+// these rules (Paseo-Arbiter, memory-plugin/server/memory.ts): change both together.
 //
 //   # Project memory: <name>
 //   (fixed header lines)
@@ -67,7 +67,8 @@ const SECRET_PATTERNS = [
   [/\bAKIA[0-9A-Z]{16}\b/, "an AWS key"],
   [/\bAIza[0-9A-Za-z_-]{35}\b/, "a Google API key"],
   [/\b(password|passwd|pwd|secret|token|api[_-]?key)\s*[:=]\s*\S{4,}/i, "a password or token"],
-  [/(?<![\w/\\.:-])[A-Za-z0-9+/_=-]{40,}(?![\w/\\.:-])/, "a long random string (it looks like a key)"],
+  // 40+ characters with a digit, a lower-case and an upper-case letter. Paths and long hyphenated names pass.
+  [/(?<![\w/\\.:-])(?=[A-Za-z0-9+_=-]*\d)(?=[A-Za-z0-9+_=-]*[a-z])(?=[A-Za-z0-9+_=-]*[A-Z])[A-Za-z0-9+_=-]{40,}(?![\w/\\.:-])/, "a long random string (it looks like a key)"],
 ];
 
 export function secretIn(text) {
