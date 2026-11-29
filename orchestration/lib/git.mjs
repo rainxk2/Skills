@@ -1,6 +1,7 @@
 // Git and GitHub, run by the runner only. Agents never commit, push or merge: the runner commits what
 // they leave in the worktree, so "changed nothing" is a fact read from git, not a claim.
 import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, writeFileSync } from "node:fs";
 
 const SCRIPT_AUTHOR = ["-c", "user.name=Orchestration", "-c", "user.email=orchestration@localhost"];
 
@@ -46,23 +47,24 @@ export function localHasBranch(repo, branch) {
 }
 
 // The runner runs the task's check commands itself, so their output can't be summarised away.
-export function runCheck(command, cwd, timeoutMs) {
+// No time limit: the Orchestrator watches for a hung check.
+export function runCheck(command, cwd, { logFile, onStart } = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
     const child = spawn(command, { cwd, shell: true, windowsHide: true, env: process.env });
+    if (logFile) writeFileSync(logFile, "");
+    if (onStart && child.pid) onStart(child.pid);
     let out = "";
     const keep = (d) => {
+      if (logFile) appendFileSync(logFile, d);
       if (out.length < 400_000) out += d;
     };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
-    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
     child.on("close", (code, signal) => {
-      clearTimeout(timer);
       resolve({ code, signal, out, seconds: ((Date.now() - started) / 1000).toFixed(1) });
     });
     child.on("error", (e) => {
-      clearTimeout(timer);
       resolve({ code: null, out: `could not start: ${e.message}`, seconds: "0" });
     });
   });

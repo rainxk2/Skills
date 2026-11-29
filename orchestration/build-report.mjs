@@ -1,9 +1,11 @@
-// Builds the operator's final report from the working files the lead wrote:
+// Builds the operator's final report from the working files the Orchestrator wrote:
 //   node build-report.mjs RUNDIR [--pr NUMBER ...] [--video N=PATH ...]
 // Reads RUNDIR/report.html (and RUNDIR/report.excalidraw when there is one) and writes, in RUNDIR/report/:
 //   report_1.png …  one picture per part: each task <section> in order, then the diagram
 //   report.pdf      the same parts, one per page, each page exactly the size of its part;
 //                   named report-pr_143_144.pdf when the run's pull requests are given
+//   report.docx     a Word file with the same parts, one picture per page, named like the PDF
+//                   (needs pandoc; without it the PDF and pictures are still built)
 //   vreport_N.ext   a copy of the video given for part N (`--video 2=tasks/t002/demo.webm`)
 // then removes the two working files, so the run keeps only finished things. Anything on the page
 // outside a task <section> and the diagram (a title, a footer) is left out.
@@ -14,12 +16,13 @@
 // ORCHESTRATION_BROWSER names the browser to use ("none" means none is available). Everything runs in a headless Edge or Chrome, and the
 // diagram's code comes from esm.sh, so building needs a connection. Exit code 2 means it could not
 // be built here (no browser, no connection); nothing is written or removed.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import assert from "node:assert";
+import { findPandoc } from "../committee/lib/research.mjs";
 
 const LIB = "https://esm.sh/@excalidraw/excalidraw@0.18.0/dist/prod/";
 const BROWSERS = [
@@ -55,7 +58,9 @@ for (let i = 0; i < rest.length; i += 2) {
   }
 }
 // The PDF carries the run's pull requests in its name, smallest first.
-const pdfName = prs.size ? `report-pr_${[...prs].sort((a, b) => a - b).join("_")}.pdf` : "report.pdf";
+const baseName = prs.size ? `report-pr_${[...prs].sort((a, b) => a - b).join("_")}` : "report";
+const pdfName = `${baseName}.pdf`;
+const docxName = `${baseName}.docx`;
 const htmlPath = path.join(runDir, "report.html");
 const scenePath = path.join(runDir, "report.excalidraw");
 const outDir = path.join(runDir, "report");
@@ -223,11 +228,11 @@ async function build() {
     const pdf = (await send("Page.printToPDF", { printBackground: true, preferCSSPageSize: true })).data;
 
     mkdirSync(outDir, { recursive: true });
-    for (const name of readdirSync(outDir)) if (/^(report_\d+\.png|report(-pr[_\d]+)?\.pdf|vreport_\d+\.\w+)$/.test(name)) rmSync(path.join(outDir, name));
+    for (const name of readdirSync(outDir)) if (/^(report_\d+\.png|report(-pr[_\d]+)?\.(pdf|docx)|vreport_\d+\.\w+)$/.test(name)) rmSync(path.join(outDir, name));
     shots.forEach((data, i) => writeFileSync(path.join(outDir, `report_${i + 1}.png`), Buffer.from(data, "base64")));
     writeFileSync(path.join(outDir, pdfName), Buffer.from(pdf, "base64"));
     for (const v of videos) copyFileSync(v.file, path.join(outDir, `vreport_${v.part}${path.extname(v.file)}`));
-    return shots.length;
+    return pages;
   } finally {
     proc.kill();
     await sleep(300);
@@ -236,11 +241,28 @@ async function build() {
   }
 }
 
+// The Word file: each part's picture on its own page, scaled to fit the page (6.5 x 9 inches).
+function buildDocx(pages) {
+  const pandoc = findPandoc();
+  if (!pandoc) return "no Word file (pandoc was not found)";
+  const md = path.join(outDir, ".report-docx.md");
+  const parts = pages.map((p, i) => {
+    const width = Math.min(6.5, (9 * p.width) / p.height).toFixed(2);
+    return `![](report_${i + 1}.png){width=${width}in}`;
+  });
+  writeFileSync(md, parts.join('\n\n```{=openxml}\n<w:p><w:r><w:br w:type="page"/></w:r></w:p>\n```\n\n') + "\n");
+  const r = spawnSync(pandoc, [md, "-f", "markdown", "-o", docxName, "--resource-path", outDir], { cwd: outDir, encoding: "utf8", windowsHide: true, timeout: 300000 });
+  rmSync(md, { force: true });
+  return r.status === 0 && existsSync(path.join(outDir, docxName)) ? docxName : `no Word file (pandoc failed: ${(r.stderr || r.error?.message || "").trim().slice(0, 200)})`;
+}
+
 try {
-  const count = await build();
+  const pages = await build();
+  const count = pages.length;
+  const docx = buildDocx(pages);
   rmSync(htmlPath);
   rmSync(scenePath, { force: true });
-  console.log(`report built in ${outDir}: ${pdfName}, report_1.png to report_${count}.png${videos.length ? `, ${videos.length} video(s)` : ""}`);
+  console.log(`report built in ${outDir}: ${pdfName}, ${docx}, report_1.png to report_${count}.png${videos.length ? `, ${videos.length} video(s)` : ""}`);
 } catch (e) {
   if (!e.unavailable) throw e;
   console.error(`report not built: ${e.message}`);

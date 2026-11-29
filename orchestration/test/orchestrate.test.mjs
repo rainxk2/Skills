@@ -51,6 +51,9 @@ function sandbox(orchChanges = {}) {
     FAKE_SCENARIO: path.join(root, "scenario.json"),
     FAKE_GH_STATE: path.join(root, "gh.json"),
     FAKE_ORIGIN: origin,
+    ORCHESTRATION_RESTART_PAUSE_MS: "0",
+    COMMITTEE_RESTART_PAUSE_MS: "0",
+    COMMITTEE_WATCHER_OFF: "1",
     GIT_AUTHOR_NAME: "t",
     GIT_AUTHOR_EMAIL: "t@t",
     GIT_COMMITTER_NAME: "t",
@@ -80,7 +83,7 @@ const task = (id, { files = `src/${id.toLowerCase()}.js`, depends = "none", repo
   [`## ${id}: Build ${id}`, `- goal: ${goal}`, `- files: ${files}`, `- depends: ${depends}`, `- report: ${report}`, ...checks.map((c) => `- check: ${c}`), "", `Context for ${id}.`, ""].join("\n");
 
 function start(s, planText) {
-  const r = s.run("new", "--repo", s.repo, "--lead", "claude", "--title", "Queue work");
+  const r = s.run("new", "--repo", s.repo, "--family", "claude", "--title", "Queue work");
   assert.equal(r.ok, true, JSON.stringify(r));
   writeFileSync(path.join(r.dir, "request.md"), "Build the things.\n");
   writeFileSync(path.join(r.dir, "plan.md"), `# Plan\n\nTwo small things.\n\n${planText}`);
@@ -182,6 +185,40 @@ test("a reviewer's escalation ends the task as escalated and can be retried", ()
   assert.match(pr.head, /\/T001-2$/, "a retry gets a new branch");
 });
 
+test("an agent that crashes is started again every time and the task still merges", () => {
+  const s = sandbox();
+  s.scenario({ implCrashes: { T001: 4 } });
+  const dir = start(s, task("T001"));
+  const b = s.run("build", "--dir", dir);
+  assert.equal(b.ok, true, JSON.stringify(b));
+  assert.equal(b.tasks.T001.state, "merged", JSON.stringify(b.tasks));
+  assert.equal(b.tasks.T001.restarts, 4);
+  assert.equal(s.calls().filter((c) => c.role === "orchestration implementer").length, 5);
+});
+
+test("build returns while the work goes on; wait, agents and restart work on the running build", () => {
+  const s = sandbox();
+  s.scenario({ slow: 4000 });
+  const dir = start(s, task("T001"));
+  assert.match(readFileSync(path.join(dir, "respawn.md"), "utf8"), /Role: Orchestrator/);
+  s.env.ORCHESTRATION_WAIT_MS = "1500";
+  const b = s.run("build", "--dir", dir);
+  assert.equal(b.building, true, JSON.stringify(b));
+  assert.match(b.next, / wait --dir /);
+  // Every command is a heartbeat.
+  const hb = JSON.parse(readFileSync(path.join(dir, "heartbeat.json"), "utf8"));
+  assert.ok(Date.now() - Date.parse(hb.at) < 60_000);
+  const a = s.run("agents", "--dir", dir);
+  const impl = a.agents.find((x) => /-impl-/.test(x.name));
+  assert.ok(impl, JSON.stringify(a));
+  assert.equal(s.run("restart", "--dir", dir, "--agent", impl.name).ok, true);
+  s.env.ORCHESTRATION_WAIT_MS = "120000";
+  const w = s.run("wait", "--dir", dir);
+  assert.equal(w.ok, true, JSON.stringify(w));
+  assert.equal(w.tasks.T001.state, "merged", JSON.stringify(w.tasks));
+  assert.ok(w.tasks.T001.restarts >= 1);
+});
+
 test("an implementer that builds nothing escalates with its notes", () => {
   const s = sandbox();
   s.scenario({ implNothing: ["T001"] });
@@ -241,7 +278,7 @@ test("failing check commands keep the task in review until the cap", () => {
 
 test("plan problems are reported before any agent starts", () => {
   const s = sandbox();
-  const r = s.run("new", "--repo", s.repo, "--lead", "claude");
+  const r = s.run("new", "--repo", s.repo, "--family", "claude");
   writeFileSync(path.join(r.dir, "request.md"), "Do it.\n");
   writeFileSync(path.join(r.dir, "plan.md"), "## T001: No fields\n\n## T002: B\n- goal: x\n- files: /etc/passwd\n- depends: T009\n- check: true\n");
   const p = s.run("build", "--dir", r.dir);
@@ -256,11 +293,11 @@ test("plan problems are reported before any agent starts", () => {
 
 test("settings: any reviewer families are allowed, and gh must be signed in", () => {
   const s = sandbox({ reviewerA: "sol" });
-  const r = s.run("new", "--repo", s.repo, "--lead", "claude");
+  const r = s.run("new", "--repo", s.repo, "--family", "claude");
   assert.equal(r.ok, true, "picking a model never blocks");
   const t = sandbox();
   t.env.FAKE_GH_NOAUTH = "1";
-  const r2 = t.run("new", "--repo", t.repo, "--lead", "claude");
+  const r2 = t.run("new", "--repo", t.repo, "--family", "claude");
   assert.equal(r2.ok, false);
   assert.match(r2.lines[0], /GitHub CLI/);
 });

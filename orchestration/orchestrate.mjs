@@ -1,20 +1,25 @@
 #!/usr/bin/env node
-// The Orchestration runner. The lead (the chat where /orchestration was typed) calls it; it starts
+// The Orchestration runner. The Orchestrator (the chat where /orchestration was typed) calls it; it starts
 // every other agent, runs every check that needs no model, opens and merges the PRs, and ends each
 // answer with one `next:` line.
 //
-//   node orchestrate.mjs new    --repo <path> --lead claude|codex --title <text> [--base <branch>]
+//   node orchestrate.mjs new    --repo <path> --family claude|codex --title <text> [--base <branch>]
 //   node orchestrate.mjs build  --dir <run folder> [--retry T001,T002]
 //   node orchestrate.mjs finish --dir <run folder>
+//   node orchestrate.mjs wait   --dir <run folder>                  (keep waiting for a build that is still going)
+//   node orchestrate.mjs heartbeat --dir <run folder>               (tell the Watcher you are alive; every 15 minutes)
 //   node orchestrate.mjs status --dir <run folder>
 //   node orchestrate.mjs stop   --dir <run folder>
+//   node orchestrate.mjs agents --dir <run folder>                  (the agents running now, and the Watcher's report)
+//   node orchestrate.mjs restart --dir <run folder> --agent <name>  (restart a hung agent or check command)
 //
 // Add --json to any command for a machine-readable answer.
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { killAll, killTree, trackStarts } from "../committee/lib/launch.mjs";
+import { agentLines, killAll, killTree, listAgents, restartAgent, trackStarts, useRegistry } from "../committee/lib/launch.mjs";
+import { heartbeat, watchOff } from "../committee/lib/watcher.mjs";
 import { alive } from "../committee/lib/state.mjs";
 import { FAMILIES, loadOrchestration, runsRoot } from "./lib/config.mjs";
 import { gh, git } from "./lib/git.mjs";
@@ -33,6 +38,13 @@ const asJson = argv.includes("--json");
 const cmdLine = (sub, dir, extra = "") => `node "${SELF}" ${sub} --dir "${dir}"${extra}`;
 const pad = (n) => String(n).padStart(3, "0");
 const readIf = (f) => (existsSync(f) ? readFileSync(f, "utf8").replace(/^﻿/, "") : null);
+const registryDir = (dir) => path.join(dir, "agents");
+// `build` runs its work in a detached worker, so the Orchestrator's call can return every 14
+// minutes (and send its heartbeat) while the work goes on.
+const WORKER = process.env.ORCHESTRATION_BUILD_WORKER === "1";
+const WAIT_MS = Number(process.env.ORCHESTRATION_WAIT_MS ?? 14 * 60_000);
+const answerFile = (dir) => path.join(dir, "build-answer.txt");
+if (WORKER && opt("dir")) process.on("exit", (code) => writeFileSync(`${answerFile(path.resolve(opt("dir")))}.code`, String(process.exitCode ?? code ?? 0)));
 
 function answer(ok, lines, next, data = {}) {
   if (asJson) process.stdout.write(JSON.stringify({ ok, ...data, lines, next }, null, 2) + "\n");
@@ -75,6 +87,8 @@ function getRun() {
     answer(false, [finished ? "This run is finished." : "This folder has no run.json, so it is not a running orchestration."], finished ? `tell the user the result in ${path.join(dir, "outcome.md")}.` : "check the folder path.");
     return {};
   }
+  // Every command the Orchestrator runs is also its heartbeat to the Watcher.
+  if (!WORKER) heartbeat(dir, "orchestration");
   return { dir, run };
 }
 
@@ -121,9 +135,10 @@ function cmdNew() {
   const s = settings();
   if (!s) return;
   const repo = opt("repo") && path.resolve(opt("repo"));
-  const lead = opt("lead");
+  // COMPAT(lead-flag): --lead was the old name of --family; remove after 2027-03-01.
+  const family = opt("family") ?? opt("lead");
   if (!repo || !existsSync(repo) || !statSync(repo).isDirectory()) return answer(false, [`No folder at ${repo || "(none given)"}.`], "pass --repo with the repository to build in.");
-  if (!FAMILIES.includes(lead)) return answer(false, ["--lead must be claude or codex: the family of the model you are."], "run new again with --lead claude or --lead codex.");
+  if (!FAMILIES.includes(family)) return answer(false, ["--family must be claude or codex: the family of the model you are."], "run new again with --family claude or --family codex.");
   const top = git(repo, ["rev-parse", "--show-toplevel"]);
   if (!top.ok) return answer(false, [`${repo} is not a git repository.`], "pass --repo with a git repository.");
   const base = opt("base") || s.orch.baseBranch;
@@ -136,8 +151,20 @@ function cmdNew() {
   const { n, dir } = createRunDir(path.join(runsRoot(s.orch), path.basename(top.out)));
   const d = new Date();
   const prefix = `orch-${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${slug}`;
-  const run = { version: 1, run: n, repo: top.out, lead, title, base, prefix, tasks: {}, created: d.toISOString() };
+  const run = { version: 1, run: n, repo: top.out, family, title, base, prefix, tasks: {}, created: d.toISOString() };
   saveRun(dir, run);
+  // What a replacement Orchestrator is told if the Watcher has to start one.
+  writeFileSync(
+    path.join(dir, "respawn.md"),
+    [
+      "Role: Orchestrator",
+      "",
+      `You take over Orchestration run ${n} in ${dir}: the previous Orchestrator stopped responding. Use the orchestration skill (${path.join(HERE, "SKILL.md")}); everything so far is in that folder (request.md, plan.md, run.json).`,
+      `Start with: ${cmdLine("status", dir)}`,
+      "Then continue as its next: line says. If a build is still going, run wait rather than build.",
+    ].join("\n") + "\n",
+  );
+  heartbeat(dir, "orchestration");
   return answer(
     true,
     [`Run ${n} created: ${dir}`, `PRs go into ${base}. Branches are named ${prefix}/T001 and so on.`],
@@ -149,6 +176,7 @@ function cmdNew() {
 // ---- build ------------------------------------------------------------------------------------
 
 async function cmdBuild() {
+  if (!WORKER) return startBuild();
   const s = settings();
   if (!s) return;
   const { dir, run } = getRun();
@@ -184,13 +212,64 @@ async function cmdBuild() {
     run.agents = [...(run.agents || []), pid];
     save();
   });
-  const ctx = { dir, run, plan, orch: s.orch, cfg: s.config, save, stopped: () => Boolean(loadRun(dir)?.stopped || run.stopped) };
+  const stopped = () => Boolean(loadRun(dir)?.stopped || run.stopped);
+  const registry = registryDir(dir);
+  useRegistry(registry, stopped);
+  const ctx = { dir, run, plan, orch: s.orch, cfg: s.config, save, stopped, registry };
   try {
     await runAll(ctx);
   } finally {
     unlock(dir, run);
   }
   return answer(true, summary(dir, run, plan), finishNext(dir, run), { tasks: run.tasks });
+}
+
+// The Orchestrator's `build`: starts the worker (unless one is running) and waits for it.
+async function startBuild() {
+  const { dir, run } = getRun();
+  if (!dir) return;
+  if (run.lock && alive(run.lock.pid)) return waitBuild(dir, run.lock.pid);
+  rmSync(answerFile(dir), { force: true });
+  const out = openSync(answerFile(dir), "w");
+  const child = spawn(process.execPath, [SELF, ...argv], { detached: true, stdio: ["ignore", out, out], windowsHide: true, env: { ...process.env, ORCHESTRATION_BUILD_WORKER: "1" } });
+  child.unref();
+  return waitBuild(dir, child.pid);
+}
+
+async function cmdWait() {
+  const { dir, run } = getRun();
+  if (!dir) return;
+  if (run.lock && alive(run.lock.pid)) return waitBuild(dir, run.lock.pid);
+  if (existsSync(answerFile(dir))) return waitBuild(dir, null);
+  return answer(true, ["Nothing is building."], finishNext(dir, run));
+}
+
+// Waits up to 14 minutes. A finished build prints the worker's own answer; one still going prints
+// where it stands, and the Orchestrator runs wait again.
+async function waitBuild(dir, pid) {
+  const until = Date.now() + WAIT_MS;
+  while (pid && alive(pid) && Date.now() < until) await new Promise((r) => setTimeout(r, 1000));
+  if (pid && alive(pid)) {
+    const run = loadRun(dir) || {};
+    const plan = parsePlan(readIf(path.join(dir, "plan.md")) || "");
+    return answer(true, ["Still building:", ...summary(dir, run, plan)], `run: ${cmdLine("wait", dir)}`, { building: true, tasks: run.tasks });
+  }
+  const text = readIf(answerFile(dir));
+  rmSync(answerFile(dir), { force: true });
+  if (!text || !text.trim()) {
+    const run = loadRun(dir) || {};
+    return answer(false, ["The build ended without an answer."], `see where it stands: ${cmdLine("status", dir)}`, { tasks: run.tasks });
+  }
+  process.stdout.write(text);
+  const code = readIf(`${answerFile(dir)}.code`);
+  rmSync(`${answerFile(dir)}.code`, { force: true });
+  process.exitCode = code === null ? 0 : Number(code) || 0;
+}
+
+function heartbeatCmd() {
+  const { dir, run } = getRun();
+  if (!dir) return;
+  return answer(true, ["Heartbeat sent."], run.lock && alive(run.lock.pid) ? `run: ${cmdLine("wait", dir)}` : finishNext(dir, run));
 }
 
 function summary(dir, run, plan) {
@@ -209,8 +288,8 @@ function finishNext(dir, run) {
   const escalated = Object.entries(run.tasks).filter(([, t]) => t.state === "escalated").map(([id]) => id);
   const merged = states.filter((x) => x === "merged").length;
   const report = merged ? `write ${path.join(dir, "report.html")} from the task reports in tasks/T*/report/ (the skill says how), then run: ${cmdLine("finish", dir)}` : `run: ${cmdLine("finish", dir)}`;
-  if (escalated.length) return `read the escalation of ${escalated.join(", ")} (tasks/<id>/escalation.md or the reason above). If it is an ordinary defect or a gap in the plan, fix plan.md, run plan, then build --retry ${escalated.join(",")}. If it needs a decision the user or the Committee must make, leave it escalated. Then ${report}`;
-  if (states.some((x) => x === "failed")) return `tell the user which tasks failed and why. To try a failed task again after fixing its plan, run plan, then build --retry <ids>. Otherwise ${report}`;
+  if (escalated.length) return `read the escalation of ${escalated.join(", ")} (tasks/<id>/escalation.md or the reason above). If it is an ordinary defect or a gap in the plan, fix plan.md, then build --retry ${escalated.join(",")}. If it needs a decision the user or the Committee must make, leave it escalated. Then ${report}`;
+  if (states.some((x) => x === "failed")) return `tell the user which tasks failed and why. To try a failed task again after fixing its plan, run build --retry <ids>. Otherwise ${report}`;
   return report;
 }
 
@@ -293,6 +372,7 @@ function cmdFinish() {
     /* kept: a failed task's worktree is still in it */
   }
   rmSync(runFile(dir), { force: true });
+  watchOff(dir);
   return answer(true, [`Run ${run.run}: ${status}.`, reportLine], `tell the user the result: ${path.join(dir, "outcome.md")}. Name every PR, and any task that did not merge with its reason.`, { status });
 }
 
@@ -314,6 +394,7 @@ function cmdStop() {
   run.stopped = true;
   run.agents = [];
   writeFileSync(runFile(dir), JSON.stringify(run, null, 2) + "\n");
+  watchOff(dir);
   for (const pid of agents) killTree(pid);
   if (held && held.pid !== process.pid) {
     const until = Date.now() + 15000;
@@ -329,6 +410,38 @@ function cmdStop() {
   return answer(true, ["Every agent of this run was stopped. Merged PRs stay merged."], `run: ${cmdLine("finish", dir)}`);
 }
 
+// ---- agents and restart -----------------------------------------------------------------------
+
+// The agents and check commands of this run working now, with the Watcher's last report, so the
+// Orchestrator can judge whether one is hung.
+function cmdAgents() {
+  const { dir } = getRun();
+  if (!dir) return;
+  const agents = listAgents(registryDir(dir));
+  const watch = readIf(path.join(dir, "watch.md"));
+  const lines = [...(watch ? ["watch.md (the Watcher's last report):", ...watch.trim().split(/\r?\n/).slice(0, 60).map((l) => `  ${l}`), ""] : []), ...agentLines(agents)];
+  return answer(
+    true,
+    lines,
+    agents.length
+      ? `if one is hung (the Watcher says STUCK, or its log has stopped changing and it is not waiting on a command that is still working), run: ${cmdLine("restart", dir, " --agent <name>")}. If the Watcher's last check is more than 15 minutes old, restart the watcher the same way. Otherwise keep waiting for build.`
+      : "wait for build, or continue as its answer says.",
+    { agents },
+  );
+}
+
+// Kills one running agent or check command; build starts it again.
+function cmdRestart() {
+  const { dir } = getRun();
+  if (!dir) return;
+  const name = opt("agent");
+  const running = listAgents(registryDir(dir));
+  // A restarted agent runs on as <name>-restartN, so the plain name finds it too.
+  const target = running.find((a) => a.name === name) || running.filter((a) => name && a.name.startsWith(`${name}-restart`)).pop();
+  if (!target || !restartAgent(registryDir(dir), target.name)) return answer(false, [`No running agent named ${name || "(none given)"}.`], `see the running agents: ${cmdLine("agents", dir)}`);
+  return answer(true, [`${target.name} was stopped; build starts it again.`], `check again in a while: ${cmdLine("agents", dir)}`);
+}
+
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => {
     killAll();
@@ -336,9 +449,9 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
   });
 }
 
-const commands = { new: cmdNew, build: cmdBuild, finish: cmdFinish, status: cmdStatus, stop: cmdStop };
+const commands = { new: cmdNew, build: cmdBuild, wait: cmdWait, heartbeat: heartbeatCmd, finish: cmdFinish, status: cmdStatus, stop: cmdStop, agents: cmdAgents, restart: cmdRestart };
 if (!commands[command]) {
-  process.stdout.write(readFileSync(SELF, "utf8").split("\n").slice(1, 14).map((l) => l.replace(/^\/\/ ?/, "")).join("\n") + "\n");
+  process.stdout.write(readFileSync(SELF, "utf8").split("\n").slice(1, 18).map((l) => l.replace(/^\/\/ ?/, "")).join("\n") + "\n");
   process.exitCode = 2;
 } else {
   await commands[command]();

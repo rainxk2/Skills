@@ -1,4 +1,4 @@
-// Reads and checks plan.md, the lead's list of tasks. Plain code only.
+// Reads and checks plan.md, the Orchestrator's list of tasks. Plain code only.
 //
 //   ## T001: Short title
 //   - goal: what this task must achieve

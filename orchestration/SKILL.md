@@ -1,7 +1,7 @@
 ---
 name: orchestration
 description: >-
-  Build a decided plan as separate, reviewed PRs: the lead splits the work into tasks, each task
+  Build a decided plan as separate, reviewed PRs: the Orchestrator splits the work into tasks, each task
   is built and fixed by two reviewers until one finds nothing to change, then merged as its own PR.
 user-invocable: true
 ---
@@ -9,8 +9,8 @@ user-invocable: true
 # Orchestration
 
 Run `/orchestration <what to build>` in Claude or `$orchestration <what to build>` in Codex. The
-request can be a Committee verdict, a plan, or plain words. This conversation is the **lead** and
-stays the lead to the end. You read the code, split the work into tasks, write each task's checks,
+request can be a Committee verdict, a plan, or plain words. This conversation is the **Orchestrator** and
+stays the Orchestrator to the end. You read the code, split the work into tasks, write each task's checks,
 judge escalations and write the final report. You never edit the repository yourself.
 
 The runner is `orchestrate.mjs` in this skill's folder. Call it as
@@ -36,7 +36,7 @@ Then start the run, naming the repository, your own family (`claude` if you are 
 `codex` if you are a Codex/GPT model) and a short title:
 
 ```text
-node <skill>/orchestrate.mjs new --repo <path> --lead claude --title "<short title>" [--base <branch>]
+node <skill>/orchestrate.mjs new --repo <path> --family claude --title "<short title>" [--base <branch>]
 ```
 
 It prints the run folder, the base branch and the branch names.
@@ -85,8 +85,10 @@ Context the agents need: where the retry count lives, what must not change.
 node <skill>/orchestrate.mjs build --dir <run folder>
 ```
 
-It first checks `request.md` and the plan's format and lists any problem to fix. It returns when every task has merged, failed, escalated or been skipped. It can take hours; let it
-run. For each task the runner:
+It first checks `request.md` and the plan's format and lists any problem to fix. The work runs in
+the background and can take hours. `build` returns after at most 14 minutes: either with every
+task's result, or with "Still building" and where each task stands. Then run
+`wait --dir <folder>`, and keep running `wait` until it gives the results. For each task the runner:
 
 1. makes a worktree on the task's own branch from the newest base,
 2. has the Implementer build it, then commits and runs the check commands,
@@ -97,6 +99,23 @@ run. For each task the runner:
 4. has the Merger write the PR, opens it against the base branch and merges it. If the base moved,
    it merges the base in first and the reviewers check again.
 
+### While it builds: heartbeat, hung agents, the Watcher
+
+- Every runner command you run is your heartbeat to the Watcher, and `wait` returns within 14
+  minutes, so running `wait` in a row keeps it going. If you do anything else for longer (writing
+  the report, reading code), run `heartbeat --dir <folder>` at least every 15 minutes. With no
+  heartbeat for over 20 minutes while you are working, the Watcher takes you for hung and starts a
+  new Orchestrator in your place. Waiting for the user's answer is fine: that never counts.
+- The heartbeat also checks on the Watcher and starts it again if it is not running.
+- A crashed agent is started again by the runner, every time. Nothing stops for a crash.
+- The Watcher checks every running agent every 5 minutes. When one looks hung, it sends you a
+  message naming the agent, why, and the `restart` command. Look for yourself with
+  `agents --dir <folder>` (each agent's log, how long since it last changed, its last lines). If
+  you agree it is hung, run `restart --dir <folder> --agent <name>`; the runner starts it again.
+  An agent busy with a long build or test run is not hung.
+- If the Watcher tells you the build runner itself died, run `build --dir <folder>` again: it
+  picks up the unfinished tasks.
+
 ## 4. Escalations and failures
 
 `build` lists every task's result. For an escalated task, read `tasks/<id>/escalation.md` (or the
@@ -106,7 +125,7 @@ reason on its line):
   `build --dir <folder> --retry <id>`. A retry starts from a fresh branch.
 - A question only the user or the Committee can answer: leave it escalated. It goes into the outcome.
 
-A failed task (handoff cap, timeout) can be retried the same way after you change its plan. Never
+A failed task (handoff cap) can be retried the same way after you change its plan. Never
 retry without changing something. Other tasks keep going whatever happens to one task.
 
 ## 5. Final report and finish
@@ -140,13 +159,15 @@ Then run:
 node <skill>/orchestrate.mjs finish --dir <run folder>
 ```
 
-It builds the PDF and one picture per part into `report/` (videos are copied beside them), deletes
+It builds the PDF, a Word file (.docx) with the same pages, and one picture per part into
+`report/` (videos are copied beside them), deletes
 the task reports, and writes `outcome.md` with every task's result and PR. Building the report needs
 Edge or Chrome and a connection; if it cannot, `report.html` is kept and the run still finishes.
 Tell the user the result: every PR, and every task that did not merge with its reason.
 
 ## When something fails
 
-- `status --dir <folder>` shows where a run stands.
+- `status --dir <folder>` shows where a run stands; `agents --dir <folder>` shows the agents
+  working now.
 - If the user wants to stop, run `stop --dir <folder>`, then `finish`. Merged PRs stay merged.
 - Failed tasks keep their worktree and branch; `outcome.md` lists them under Leftovers.

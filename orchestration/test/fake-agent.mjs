@@ -26,6 +26,16 @@ if (role === "orchestration implementer") {
   const notes = grab(/Your notes file: (.*)$/m);
   log({ wt });
   if (scenario.slow) sleep(scenario.slow);
+  // Crash (quit with nothing done) the first N times for this task.
+  const crashes = (scenario.implCrashes || {})[task] || 0;
+  if (crashes) {
+    const marker = `${notes}.crashes`;
+    const seen = existsSync(marker) ? Number(readFileSync(marker, "utf8")) : 0;
+    if (seen < crashes) {
+      writeFileSync(marker, String(seen + 1));
+      process.exit(1);
+    }
+  }
   if (has("implNothing", task)) {
     writeFileSync(notes, "The brief contradicts itself, so I built nothing.\n");
     process.exit(0);
