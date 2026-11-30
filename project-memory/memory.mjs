@@ -10,10 +10,13 @@
 //   node memory.mjs remove --repo <path> --as <role> [--by <label>] --id <D3|M2|A1> (--consistent | --confirmed | --unattended)
 //   node memory.mjs work   --repo <path> --as orchestrator|arbiter [--by <label>] --ref <run or judgement folder> --text "..."
 //   node memory.mjs done   --repo <path> --as orchestrator|arbiter --ref <run or judgement folder>
+//   node memory.mjs note   --repo <path> --as coordinator --name <deploy-steps> --what "what it is for" --from <file>
+//   node memory.mjs unnote --repo <path> --as coordinator --name <deploy-steps>
 //
 // <role> is orchestrator, arbiter or coordinator. Nobody else writes the memory.
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { WORK_WRITERS, WRITERS, add, byLabel, endWork, load, memoryFile, render, repoRoot, replace, setGoal, update, work } from "./lib/store.mjs";
+import { NOTE_WRITERS, WORK_WRITERS, WRITERS, add, byLabel, endWork, load, memoryFile, removeNote, render, repoRoot, replace, setGoal, update, work, writeNote } from "./lib/store.mjs";
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flags = {};
@@ -80,13 +83,23 @@ try {
         if (!text) throw new Error("--text is required");
         return work(mem, flags.ref, text, who);
       }
+      case "note":
+      case "unnote": {
+        if (!NOTE_WRITERS.includes(as)) throw new Error("only the coordinator writes notes");
+        if (typeof flags.name !== "string") throw new Error("--name <short-name> is required");
+        if (cmd === "unnote") return removeNote(mem, flags.name);
+        if (typeof flags.what !== "string") throw new Error('--what "what the note is for" is required: that line goes in the memory');
+        if (typeof flags.from !== "string" || !existsSync(flags.from)) throw new Error("--from <file> is required: write the note's text to a file first, then pass its path");
+        return writeNote(mem, flags.name, flags.what, readFileSync(flags.from, "utf8"), who);
+      }
       default:
         throw new Error(`unknown command ${cmd}. Run with --help.`);
     }
   });
   const flagged = cmd === "change" || cmd === "remove" ? (mode === "unattended" ? " It is flagged for Andy with the old text." : "") : "";
   const id = result && typeof result === "object" && result.id ? ` (${result.id})` : "";
-  process.stdout.write(`saved${id}: ${file}.${flagged}\n`);
+  const where = cmd === "note" && result?.path ? ` The note: ${result.path}.` : "";
+  process.stdout.write(`saved${id}: ${file}.${flagged}${where}\n`);
 } catch (e) {
   fail(e.message);
 }
@@ -103,6 +116,8 @@ function readUsage() {
     "  remove --repo <path> --as <role> --id <D3|M2|A1> (--consistent | --confirmed | --unattended)",
     "  work   --repo <path> --as orchestrator|arbiter --ref <run folder> --text ...   add or update Ongoing work",
     "  done   --repo <path> --as orchestrator|arbiter --ref <run folder>             take it off Ongoing work",
+    "  note   --repo <path> --as coordinator --name <deploy-steps> --what ... --from <file>   write a file for agents into the notes folder",
+    "  unnote --repo <path> --as coordinator --name <deploy-steps>                   delete that file and its line",
     "",
     "<role>: orchestrator, arbiter or coordinator. Add --by <label> (run-016, judgement-007) to say which run wrote it.",
   ].join("\n");

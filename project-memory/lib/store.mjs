@@ -10,20 +10,22 @@
 //   ## Map           items
 //   ### Access       items: where a key is kept, never the key
 //   ## Decisions     items
+//   ## Notes         items with a `ref` (a file in the notes folder beside memory.md); only the coordinator
 //   ## Ongoing work  items with a `ref` (the run or judgement); only the Orchestrator and Arbiter
 //   ## Flags         items with a `ref` (the changed entry): changes made during unattended runs
 //
 // An item is one line: - **D3** `ref` text _(who, date)_   (the `ref` is optional).
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-export const SECTIONS = ["map", "access", "decisions", "work", "flags"];
-const PREFIX = { map: "M", access: "A", decisions: "D", work: "W", flags: "F" };
-const HEADING = { map: "## Map", access: "### Access", decisions: "## Decisions", work: "## Ongoing work", flags: "## Flags" };
+export const SECTIONS = ["map", "access", "decisions", "notes", "work", "flags"];
+const PREFIX = { map: "M", access: "A", decisions: "D", notes: "N", work: "W", flags: "F" };
+const HEADING = { map: "## Map", access: "### Access", decisions: "## Decisions", notes: "## Notes", work: "## Ongoing work", flags: "## Flags" };
 export const WRITERS = ["orchestrator", "arbiter", "coordinator"];
 export const WORK_WRITERS = ["orchestrator", "arbiter"];
+export const NOTE_WRITERS = ["coordinator"];
 const LABEL = { orchestrator: "Orchestrator", arbiter: "Arbiter", coordinator: "Coordinator", user: "Andy" };
 
 export function memoryHome(env = process.env) {
@@ -44,6 +46,11 @@ export function repoRoot(dir) {
 
 export function memoryFile(repo, env = process.env) {
   return path.join(memoryHome(env), path.basename(repo), "memory.md");
+}
+
+/** The folder of extra files the coordinator writes for agents, beside memory.md. */
+export function notesDir(repo, env = process.env) {
+  return path.join(path.dirname(memoryFile(repo, env)), "notes");
 }
 
 /** The memory file for the repo `dir` is in, when that file exists. */
@@ -80,7 +87,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const oneLine = (t) => String(t || "").replace(/\s*\r?\n\s*/g, " ").trim();
 
 export function emptyMemory(repo) {
-  return { name: path.basename(repo), repo, goal: { text: "", by: "", date: "" }, map: [], access: [], decisions: [], work: [], flags: [] };
+  return { name: path.basename(repo), repo, goal: { text: "", by: "", date: "" }, map: [], access: [], decisions: [], notes: [], work: [], flags: [] };
 }
 
 const ITEM = /^- \*\*([A-Z]\d+)\*\*(?: `([^`]*)`)? (.*?)(?: _\(([^()]*), (\d{4}-\d{2}-\d{2})\)_)?$/;
@@ -122,15 +129,17 @@ export function render(mem) {
     "",
     `Repo: ${mem.repo}`,
     "",
-    "Every agent reads this file before it starts and whenever it is unsure. Only the Orchestrator, the Arbiter and the coordinator change it, with the project-memory command (Andy edits it in Paseo's Project settings). Never write a key, password or token here: write where it is kept.",
+    "Every agent reads this file before it starts and whenever it is unsure. Only the Orchestrator, the Arbiter and the coordinator change it, with the project-memory command (Andy edits it in Paseo, on the Memory screen). Never write a key, password or token here: write where it is kept.",
     "",
     "## Goal",
     "",
     mem.goal.text || "(not written yet)",
   ];
   if (mem.goal.text && mem.goal.by) out.push("", `_(${mem.goal.by}, ${mem.goal.date || today()})_`);
-  out.push("", HEADING.map, "", ...list(mem.map), "", HEADING.access, "", ...list(mem.access), "", HEADING.decisions, "", ...list(mem.decisions), "", HEADING.work, "", ...list(mem.work));
-  if (mem.flags.length) out.push("", HEADING.flags, "", "Changes made during unattended runs that replaced an earlier entry. Andy keeps or undoes each one in Project settings.", "", ...mem.flags.map(itemLine));
+  out.push("", HEADING.map, "", ...list(mem.map), "", HEADING.access, "", ...list(mem.access), "", HEADING.decisions, "", ...list(mem.decisions));
+  if (mem.notes.length) out.push("", HEADING.notes, "", "Other files the coordinator wrote for agents, in the notes folder beside this file. Read one when its line fits your work.", "", ...mem.notes.map(itemLine));
+  out.push("", HEADING.work, "", ...list(mem.work));
+  if (mem.flags.length) out.push("", HEADING.flags, "", "Changes made during unattended runs that replaced an earlier entry. Andy keeps or undoes each one on the Memory screen.", "", ...mem.flags.map(itemLine));
   return `${out.join("\n")}\n`;
 }
 
@@ -146,9 +155,8 @@ export function load(repo, env = process.env) {
   return { file, mem: clean(parse(readFileSync(file, "utf8"), repo)), exists: true };
 }
 
-/** Runs `change(mem)` under the memory's lock and saves the result. */
-export async function update(repo, change, env = process.env) {
-  const file = memoryFile(repo, env);
+/** Runs `fn()` while holding `<file>.lock`, so two writers of one file never overwrite each other. */
+export async function withLock(file, fn) {
   mkdirSync(path.dirname(file), { recursive: true });
   const lock = `${file}.lock`;
   for (let waited = 0; ; waited += 100) {
@@ -158,11 +166,21 @@ export async function update(repo, change, env = process.env) {
     } catch {
       // A lock older than a minute belongs to a writer that died.
       try { if (Date.now() - statSync(lock).mtimeMs > 60000) rmSync(lock, { force: true }); } catch {}
-      if (waited > 20000) throw new Error(`the memory is locked by another writer (${lock}); try again`);
+      if (waited > 20000) throw new Error(`${path.basename(file)} is locked by another writer (${lock}); try again`);
       await new Promise((r) => setTimeout(r, 100));
     }
   }
   try {
+    return await fn();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
+/** Runs `change(mem)` under the memory's lock and saves the result. */
+export async function update(repo, change, env = process.env) {
+  const file = memoryFile(repo, env);
+  return withLock(file, () => {
     const mem = existsSync(file) ? clean(parse(readFileSync(file, "utf8"), repo)) : emptyMemory(repo);
     mem.repo = repo;
     const result = change(mem);
@@ -170,9 +188,7 @@ export async function update(repo, change, env = process.env) {
     writeFileSync(tmp, render(mem));
     renameSync(tmp, file);
     return { file, mem, result };
-  } finally {
-    rmSync(lock, { force: true });
-  }
+  });
 }
 
 const nextId = (mem, section) => {
@@ -205,7 +221,7 @@ export function replace(mem, id, text, who, mode) {
     throw new Error("replacing or removing an entry needs --consistent (it does not go against the old one), --confirmed (the user said yes) or --unattended (nobody can be asked; it is written and flagged)");
   }
   const section = sectionOf(id);
-  if (!section || section === "work" || section === "flags") throw new Error(`${id} is not a Goal, Map, Access or Decisions entry`);
+  if (!section || ["work", "flags", "notes"].includes(section)) throw new Error(`${id} is not a Goal, Map, Access or Decisions entry`);
   if (text !== null) guard(text);
   let old;
   if (section === "goal") {
@@ -256,11 +272,58 @@ export function endWork(mem, ref) {
   return before !== mem.work.length;
 }
 
+// ---- notes: other files the coordinator writes for agents ----------------------------------------
+
+const NOTE_NAME = /^[a-z0-9][a-z0-9-]{0,59}\.md$/;
+
+/** "Deploy steps" and "deploy-steps.md" both become "deploy-steps.md". */
+export function noteName(name) {
+  const base = String(name || "").trim().toLowerCase().replace(/\.md$/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const file = `${base}.md`;
+  if (!NOTE_NAME.test(file)) throw new Error("a note needs a short name of letters, digits and hyphens, like deploy-steps");
+  return file;
+}
+
+/**
+ * Writes notes/<name> and its one line in the memory, which says what the file is for. Call it
+ * inside `update`, so the file and its line change together. A key is refused like anywhere else.
+ */
+export function writeNote(mem, name, what, content, who, env = process.env) {
+  const file = noteName(name);
+  guard(what);
+  guard(content);
+  if (!oneLine(what)) throw new Error("say in one line what the note is for (--what)");
+  if (!String(content || "").trim()) throw new Error("the note is empty");
+  const dir = notesDir(mem.repo, env);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, file), String(content).replace(/\r\n/g, "\n").trimEnd() + "\n");
+  const i = mem.notes.findIndex((n) => n.ref === file);
+  const item = { id: i < 0 ? nextId(mem, "notes") : mem.notes[i].id, ref: file, text: oneLine(what), by: who, date: today() };
+  if (i < 0) mem.notes.push(item);
+  else mem.notes[i] = item;
+  return { ...item, path: path.join(dir, file) };
+}
+
+/** Deletes notes/<name> and takes its line off the memory. */
+export function removeNote(mem, name, env = process.env) {
+  const file = noteName(name);
+  const before = mem.notes.length;
+  mem.notes = mem.notes.filter((n) => n.ref !== file);
+  rmSync(path.join(notesDir(mem.repo, env), file), { force: true });
+  return before !== mem.notes.length;
+}
+
+/** The note files on disk, for a reader that wants to see ones the memory has no line for. */
+export function noteFiles(repo, env = process.env) {
+  const dir = notesDir(repo, env);
+  return existsSync(dir) ? readdirSync(dir).filter((f) => NOTE_NAME.test(f)).sort() : [];
+}
+
 /** The note every agent's instructions get when its repo has a memory. */
 export function notice(file) {
   return [
     "",
     `Project memory: ${file}`,
-    "Read it before you start: it holds the project's goal, where each part lives and how to reach it (Map and Access), the decisions already made and the work in progress. When you are unsure about something, look there before you assume anything. Never change that file: only the Orchestrator, the Arbiter and the coordinator do.",
+    "Read it before you start: it holds the project's goal, where each part lives and how to reach it (Map and Access), the decisions already made, the notes written for agents and the work in progress. When you are unsure about something, look there before you assume anything. Never change that file: only the Orchestrator, the Arbiter and the coordinator do.",
   ].join("\n");
 }

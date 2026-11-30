@@ -14,7 +14,9 @@ work in progress.
   lock so two writers never overwrite each other, records who changed what and when, refuses
   anything that looks like a key, password or token, and flags changes made during unattended runs
   that replaced an earlier entry.
-- Andy edits it in Paseo: right-click the project, Project settings, Memory.
+- Andy edits it in Paseo, on the Memory screen in the sidebar.
+- The coordinator can write other files for agents into the `notes` folder beside the memory. Each
+  gets one line in the memory that says what it is for, and the same key guard applies.
 - Ongoing work is kept by the runners: a judgement or Orchestration run adds its line when it starts,
   updates it as tasks merge, and takes it off when it ends, failed and stopped runs included.
 

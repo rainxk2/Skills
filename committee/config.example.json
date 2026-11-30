@@ -41,5 +41,11 @@
   "loop": {
     "maxJudgements": 3,
     "loopsDir": null
+  },
+  "coordinator": {
+    "coordinator": null,
+    "thread": null,
+    "arbiter": null,
+    "watcher": null
   }
 }

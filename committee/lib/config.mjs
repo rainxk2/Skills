@@ -49,6 +49,7 @@ function checkAgent(spec, where, errors) {
 // reasoning and Fast ({ "use": "sol", "effort": "medium", "fast": false }), so two roles on one model
 // can differ; or a whole model written inline. Returns the model for the role, or null.
 export const PERMISSIONS = ["read-only", "edit", "full", "auto"];
+export const COORDINATOR_ROLES = ["coordinator", "thread", "arbiter"];
 
 export function resolveRole(ref, models, where, errors) {
   if (typeof ref === "string" || (ref && typeof ref === "object" && typeof ref.use === "string")) {
@@ -138,10 +139,33 @@ export function loadConfig(env = process.env) {
     config.writer = pick(config.writer, "writer");
     roles.push([config.writer, "writer", writerNamed]);
   } else config.writer = null;
+  // The coordinator's own model, the model of the normal chats it starts (its threads) and of the
+  // Arbiter chats it starts for a Committee or an Arbiter Loop. All optional here: nothing is filled
+  // in, and the coordinator commands say which card to set when one is missing.
+  const coord = config.coordinator && typeof config.coordinator === "object" && !Array.isArray(config.coordinator) ? config.coordinator : {};
+  config.coordinator = {};
+  for (const key of COORDINATOR_ROLES) {
+    const ref = coord[key];
+    if (ref === undefined || ref === null || ref === "") {
+      config.coordinator[key] = null;
+      continue;
+    }
+    const named = typeof ref === "string";
+    config.coordinator[key] = pick(ref, `coordinator.${key}`);
+    // Always a Paseo chat, where Fast works whatever launcher the runners use.
+    roles.push([config.coordinator[key], `coordinator.${key}`, named, true]);
+  }
+  // The coordinator's Watcher is optional, like the other two: without one no thread is checked
+  // for hangs, but the coordinator itself and threads that died are still watched.
+  if (coord.watcher !== undefined && coord.watcher !== null && coord.watcher !== "") {
+    const named = typeof coord.watcher === "string";
+    config.coordinator.watcher = pick(coord.watcher, "coordinator.watcher");
+    roles.push([config.coordinator.watcher, "coordinator.watcher", named]);
+  } else config.coordinator.watcher = null;
   if (!["english", "korean"].includes(config.reportLanguage)) errors.push('reportLanguage must be "english" or "korean"');
   if (typeof config.humanizerSkill !== "string" || (config.humanizerSkill && !/^[\w:.-]+$/.test(config.humanizerSkill))) errors.push("humanizerSkill must be empty or a skill name (letters, digits, _ : . -)");
   if (config.launcher === "paseo") {
-    for (const [spec, where] of roles) if (spec && spec.fast) errors.push(`${where}: fast mode works only with the cli launcher`);
+    for (const [spec, where, , paseoChat] of roles) if (spec && spec.fast && !paseoChat) errors.push(`${where}: fast mode works only with the cli launcher`);
   }
   if (!LAUNCHERS.includes(config.launcher)) errors.push(`launcher must be one of ${LAUNCHERS.join(", ")}`);
   if (!Number.isInteger(config.maxRounds) || config.maxRounds < 3 || config.maxRounds > 10) errors.push("maxRounds must be a whole number from 3 to 10");
