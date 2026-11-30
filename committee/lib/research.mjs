@@ -188,6 +188,11 @@ export function buildOutput({ dir, run, reports, figuresDir, pandoc, browser }) 
     const made = convert(md, { pandoc, browser });
     files.push(...made.files);
     problems.push(...made.problems);
+    // The report ships as Word and PDF; the Markdown stays only when one of them could not be made.
+    if (!made.problems.length && made.files.length === 2) {
+      rmSync(md, { force: true });
+      files.splice(files.indexOf(md), 1);
+    }
   }
   return { target, files, problems };
 }
@@ -235,21 +240,40 @@ export function findBrowser(env = process.env) {
 
 const CSS = "body{font-family:'Segoe UI','Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR',sans-serif;max-width:46em;margin:2em auto;line-height:1.55;color:#1a1a1a}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #bbb;padding:.3em .6em}code,pre{font-family:Consolas,monospace;font-size:.9em}pre{background:#f5f5f5;padding:.6em;overflow-x:auto}";
 
-export function convert(md, { pandoc, browser }) {
+// A link to anything but the web would point at this computer in the Word and PDF files (a PDF
+// turns `work/...` into `file:///C:/Users/...`), so it becomes its plain text. Images stay.
+export function withoutLocalLinks(text) {
+  return String(text).replace(/(?<!!)\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (all, label, target) => (/^(https?:|mailto:)/i.test(target) ? all : label));
+}
+
+// Word and PDF from `md`, next to it unless `outBase` (the path without the extension) says where.
+// Image links are read from `resourcePath`, the folder of `md` by default.
+export function convert(md, { pandoc, browser, resourcePath, outBase }) {
   const files = [];
   const problems = [];
-  const dir = path.dirname(md);
-  const base = md.replace(/\.md$/, "");
+  const dir = resourcePath || path.dirname(md);
+  const base = outBase || md.replace(/\.md$/, "");
   const name = path.basename(md);
   if (!pandoc) return { files, problems: [`${name}: pandoc was not found, so no Word or PDF file was made`] };
+  const source = md;
+  md = `${base}.print.md`;
+  writeFileSync(md, withoutLocalLinks(readFileSync(source, "utf8")));
   const run = (args) => spawnSync(pandoc, args, { cwd: dir, encoding: "utf8", windowsHide: true, timeout: 300000 });
+  try {
+    return toFiles({ md, source, base, dir, name, run, browser, files, problems });
+  } finally {
+    rmSync(md, { force: true });
+  }
+}
+
+function toFiles({ md, source, base, dir, name, run, browser, files, problems }) {
   const docx = run([md, "-o", `${base}.docx`, "--resource-path", dir]);
   if (docx.status === 0 && exists(`${base}.docx`)) files.push(`${base}.docx`);
   else problems.push(`${name}: the Word file failed: ${(docx.stderr || docx.error?.message || "").trim().slice(0, 200)}`);
   const html = `${base}.print.html`;
-  const css = path.join(dir, ".print.css");
+  const css = `${base}.print.css`;
   writeFileSync(css, CSS);
-  const title = (/^#\s+(.+)$/m.exec(readFileSync(md, "utf8")) || [])[1] || path.basename(base);
+  const title = (/^#\s+(.+)$/m.exec(readFileSync(source, "utf8")) || [])[1] || path.basename(base);
   let page = run([md, "-s", "--embed-resources", "--css", css, "--metadata", `pagetitle=${title}`, "-o", html, "--resource-path", dir]);
   if (page.status !== 0) page = run([md, "-s", "--self-contained", "--css", css, "--metadata", `pagetitle=${title}`, "-o", html, "--resource-path", dir]);
   rmSync(css, { force: true });

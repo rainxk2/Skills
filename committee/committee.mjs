@@ -686,7 +686,7 @@ function writerAnswer(dir, run, lines) {
   return answer(
     true,
     [...lines, `Writer draft (${korean ? "Korean" : "English"}): ${p.draft}. ${left > 0 ? `${left} more ${left === 1 ? "revision" : "revisions"} allowed.` : "No revisions are left: another --revise ships your own version."}`],
-    `compare the draft with your report (${p.source}): no fact, number, result or recommendation may change meaning${korean ? ", and the Korean must say exactly what your English says" : ""}. If something changed, write ${p.feedback} listing each change and run: ${cmdLine("finish", dir, " --revise")}. If nothing changed, run: ${cmdLine("finish", dir, " --approve")}`,
+    `compare the draft with your report (${p.source}). The draft is rewritten for a reader outside the work, with [n] citations in the body and every claim in an evidence appendix, so its order and wording differ by design: judge only the facts. No fact, number, result or recommendation may change meaning${korean ? ", and the Korean must say exactly what your English says" : ""}. If something changed, write ${p.feedback} listing each change and run: ${cmdLine("finish", dir, " --revise")}. If nothing changed, run: ${cmdLine("finish", dir, " --approve")}`,
     { draft: p.draft, language: reportLanguage(run), triesLeft: left },
   );
 }

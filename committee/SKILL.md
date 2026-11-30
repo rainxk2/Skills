@@ -373,9 +373,12 @@ still never research or run anything yourself, apart from the plotting script in
    Do not write a "Tested environment" section: the runner adds it (the machine and the versions
    the members recorded, including anything installed system-wide), before the audit.
 7. **The Writer.** Run `finish`. It audits every claim, adds the Tested environment, then a Writer
-   (a separate seat) writes the report in the language the user chose in the panel: English (your
-   report, polished) or Korean (your report in Korean, worded with the humanizer skill, technical
-   terms kept in English). `new` and `finish` tell you which. The runner checks that every number,
+   (a separate seat) rewrites your report for a reader outside the work, following the
+   committee-writer rules (`committee-writer/writing.md`): a summary first, findings in the order a
+   reader needs them, `[n]` citations in the body and every claim with its source and audit result
+   in an evidence appendix. It writes in the language the user chose in the panel: English, or
+   Korean worded with the humanizer skill. `new` and `finish` tell you which. Its order and wording
+   differ from yours by design; only the facts must match. The runner checks that every number,
    citation and figure survived. Then you compare the draft with your report (`writing/source.md`):
    if a fact, a result or a recommendation changed meaning, or the Korean says something your
    English does not, list each change in
@@ -383,7 +386,8 @@ still never research or run anything yourself, apart from the plotting script in
    After 3 drafts that still change facts, the next `--revise` ships your own version, unpolished,
    with a note.
 8. **The folder.** On approval the runner builds `research-NNN-<title>/` in the folder you started
-   from: `report.md`, `report.docx` and `report.pdf` in the chosen language, `figures/`, and `work/` with one folder per attempt named by its scores, round and
+   from: `report.docx` and `report.pdf` in the chosen language (`report.md` only when one of them
+   could not be made; links to local files become plain text in both), `figures/`, and `work/` with one folder per attempt named by its scores, round and
    method (`f1-score-47.1_accuracy-88__r2-tesseract`, `failed__r3-...`; by method only when nothing
    was measured), each with its report, code, proofs, figures and the run outputs it cites, plus
    `work/rounds/` with every round's raw files. Tell the user where it is, what it recommends,

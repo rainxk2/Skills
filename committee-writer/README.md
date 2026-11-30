@@ -1,0 +1,31 @@
+# committee-writer
+
+Writes the report of a Committee research judgement for a reader outside the work, such as a
+professor or a reviewer, from the Arbiter's audited report. The facts come only from that report;
+the writer changes how they are told.
+
+- **The reader** never saw the committee, its rounds or the computer it ran on. No internal words, no
+  local paths, every unfamiliar term explained once.
+- **The shape:** title, a one-paragraph summary, the findings in the order a reader needs them,
+  `[n]` citations in the body, then Appendix A (every claim, where it comes from, what the audit
+  found) and Appendix B (the test environment).
+- **The files:** Word and PDF. Links to local files become plain text in both.
+
+The rules are in [writing.md](writing.md). Two ways use them:
+
+1. **At the end of every research judgement.** The committee's Writer seat follows them (`finish`),
+   and the Arbiter checks that no fact changed.
+2. **On its own**, on a finished folder, when the user asks for the report again:
+
+   ```text
+   node writer.mjs prepare <folder> [--language korean|english]
+   (write writer/report.ko.md or writer/report.en.md)
+   node writer.mjs build <folder>
+   ```
+
+   `<folder>` is a delivered `research-NNN-<title>/` folder or a judgement folder. Nothing in it is
+   changed: the Arbiter's report, the draft and `report.docx` / `report.pdf` go to `<folder>/writer/`.
+   `build` refuses a draft that lost a number, a citation or a figure.
+
+It is installed with the committee (`node committee/install.mjs`) and imports the committee's
+fact check and converter, so the two are always side by side.

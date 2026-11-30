@@ -8,7 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkCitations, checkQuotes, checkVerdict, citedRefs, claims, notCredible, parseHandoff, parseMetrics, parseVerdict, splitLines } from "../lib/checks.mjs";
-import { attemptName, factCheck } from "../lib/research.mjs";
+import { attemptName, factCheck, withoutLocalLinks } from "../lib/research.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const runner = path.join(here, "..", "committee.mjs");
@@ -454,6 +454,8 @@ test("research checks: credible sources, Derived steps, metrics targets, attempt
   const item = (extra) => ({ sources: ["https://www.reddit.com/r/ocr/1"], ruledOut: false, how: false, derived: false, steps: false, ...extra });
   assert.match(checkCitations(item(), { research: true }), /reddit\.com is not a credible source/);
   assert.equal(notCredible("https://arxiv.org/abs/2401.1"), null);
+  // Word and PDF never link to a file on this computer; web links and images stay.
+  assert.equal(withoutLocalLinks("[record](work/a/report.md) [paper](https://arxiv.org/abs/1) ![g](figures/c.png)"), "record [paper](https://arxiv.org/abs/1) ![g](figures/c.png)");
   assert.equal(notCredible("https://user.medium.com/post"), "user.medium.com");
   assert.match(checkCitations(item({ sources: ["src/a.js"], derived: true }), {}), /Derived" without a "Steps:"/);
   const h = parseHandoff("### Own method\n- Source: a.md:1\n- Derived: new\n- Steps:\n  1. x\n");
