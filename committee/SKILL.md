@@ -378,8 +378,8 @@ still never research or run anything yourself, apart from the plotting script in
    reader needs them, `[n]` citations in the body and every claim with its source and audit result
    in an evidence appendix. It writes in the language the user chose in the panel: English, or
    Korean worded with the humanizer skill. `new` and `finish` tell you which. Its order and wording
-   differ from yours by design; only the facts must match. The runner checks that every number,
-   citation and figure survived. Then you compare the draft with your report (`writing/source.md`):
+   differ from yours by design; only the facts must match. The runner checks that every number
+   and figure survived and that the draft names no file on this computer. Then you compare the draft with your report (`writing/source.md`):
    if a fact, a result or a recommendation changed meaning, or the Korean says something your
    English does not, list each change in
    `writing/feedback.md` and run `finish --revise`. When nothing changed, run `finish --approve`.

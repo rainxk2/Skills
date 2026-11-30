@@ -476,6 +476,10 @@ test("research checks: credible sources, Derived steps, metrics targets, attempt
   assert.match(lost.join("\n"), /lost these citations: work\/c1\/runs\/001-a.txt:4/);
   assert.match(lost.join("\n"), /dropped these figures/);
   assert.deepEqual(factCheck(src, "", "ko"), ["ko is missing or empty"]);
+  // The committee-writer's report names no file: references and the numbers in them are not required,
+  // and a draft that still names one is refused.
+  assert.deepEqual(factCheck(src, "# T\n\nScored 0.91 and 12 ms [1].\n\n![g](figures/a.png)\n\n1. It scored 0.91, evaluation run.\n", "ko", { citations: false }), []);
+  assert.match(factCheck(src, "0.91 12 ![g](figures/a.png) `work/c1/runs/001-a.txt:4`", "ko", { citations: false }).join("\n"), /names files on this computer.*work\/c1\/runs\/001-a.txt:4/);
 });
 
 test("research mode: targets after round 1, attempts, recorded runs, saved pages, the Writer, the output folder", () => {

@@ -683,7 +683,7 @@ const draftPaths = (dir, run) => {
 
 function draftProblems(dir, run) {
   const p = draftPaths(dir, run);
-  return factCheck(readFileSync(p.source, "utf8"), readIfExists(p.draft), p.draftName);
+  return factCheck(readFileSync(p.source, "utf8"), readIfExists(p.draft), p.draftName, { citations: false });
 }
 
 // One Writer draft, with one automatic retry when the runner's own check (numbers, citations,
@@ -714,7 +714,7 @@ async function runWriter(dir, run, cfg, feedback) {
   return problems;
 }
 
-const writerLines = (problems) => (problems.length ? ["The runner's check of the Writer's draft found:", ...problems.map((x) => `- ${x}`)] : ["The Writer's draft keeps every number, citation and figure (the runner checked)."]);
+const writerLines = (problems) => (problems.length ? ["The runner's check of the Writer's draft found:", ...problems.map((x) => `- ${x}`)] : ["The Writer's draft keeps every number and figure and names no file on this computer (the runner checked)."]);
 
 function writerAnswer(dir, run, lines) {
   const p = draftPaths(dir, run);
@@ -756,7 +756,7 @@ async function finishWriting(dir, run, cfg) {
       const source = readFileSync(p.source, "utf8");
       const note = `> Note: after ${WRITER_TRIES} drafts the Writer's polished version still changed facts, so this is the Arbiter's own version, unpolished.`;
       const ko = reportLanguage(run) === "korean" ? readIfExists(p.draft) : null;
-      if (ko && !factCheck(source, ko, p.draftName).length) {
+      if (ko && !factCheck(source, ko, p.draftName, { citations: false }).length) {
         lines.push(`The Writer was stuck after ${WRITER_TRIES} drafts, so its last Korean draft ships, marked as not approved.`);
         return deliver(dir, run, { report: withNote(ko, "> 참고: 이 보고서는 Writer의 마지막 초안이며, Arbiter가 사실 변경 여부를 승인하지 않았습니다.") }, lines);
       }

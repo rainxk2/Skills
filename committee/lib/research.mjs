@@ -70,21 +70,47 @@ export function withSection(body, section, name) {
 
 // ---- The Writer's fact check ---------------------------------------------------------------------
 
-// What a polished version must keep: every number and every cited reference. The Writer may change
-// words, never these. Returns plain-language problems.
-export function factCheck(source, draft, label) {
+// What a polished version must keep: every number, every figure and, unless `citations` is false,
+// every cited file reference. The committee-writer's report is for a reader outside the work, so it
+// names no file on this computer: its check skips the references and the numbers inside them, and
+// refuses a draft that still names such a file. Returns plain-language problems.
+export function factCheck(source, draft, label, { citations = true } = {}) {
   if (!draft || !draft.trim()) return [`${label} is missing or empty`];
   const problems = [];
-  const numbers = new Set(source.match(/(?<![\w.])\d+(?:[.,]\d+)?(?![\w])/g) || []);
+  const counted = citations ? source : withoutFileRefs(source);
+  const numbers = new Set(counted.match(/(?<![\w.])\d+(?:[.,]\d+)?(?![\w])/g) || []);
   const missing = [...numbers].filter((n) => !draft.includes(n));
   if (missing.length) problems.push(`${label} lost these numbers: ${missing.slice(0, 20).join(", ")}${missing.length > 20 ? " …" : ""}`);
-  const refs = new Set(claims(source).flatMap((c) => c.refs));
-  const lost = [...refs].filter((r) => !draft.includes(r));
-  if (lost.length) problems.push(`${label} lost these citations: ${lost.slice(0, 10).join(", ")}`);
+  if (citations) {
+    const refs = new Set(claims(source).flatMap((c) => c.refs));
+    const lost = [...refs].filter((r) => !draft.includes(r));
+    if (lost.length) problems.push(`${label} lost these citations: ${lost.slice(0, 10).join(", ")}`);
+  } else {
+    const local = localFileRefs(draft);
+    if (local.length) problems.push(`${label} names files on this computer, which a reader outside the work cannot open; say what each one shows in words instead: ${local.slice(0, 10).join(", ")}${local.length > 10 ? " …" : ""}`);
+  }
   const images = source.match(/!\[[^\]]*\]\([^)]+\)/g) || [];
   const gone = images.filter((img) => !draft.includes(img.replace(/^!\[[^\]]*\]/, "").trim()));
   if (gone.length) problems.push(`${label} dropped these figures: ${gone.join(", ")}`);
   return problems;
+}
+
+// A path with at least one letter in it, like work/c2/runs/046-x.txt:5-17 (not 56/56).
+const PATHLIKE = /(?:[A-Za-z]:)?(?:[\w.~-]+[\\/])+[\w.-]*[A-Za-z][\w.-]*(?::[\d,-]+)?/g;
+
+// The text without link targets and file references, so numbers inside them are not counted.
+function withoutFileRefs(text) {
+  return String(text).replace(/\]\([^)]*\)/g, "]").replace(PATHLIKE, "");
+}
+
+// Files a draft names that live on this computer: work folders, round folders, drive paths, and
+// links to anything but the web. Image links and web addresses are fine.
+export function localFileRefs(text) {
+  const plain = String(text).replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/https?:\/\/\S+/g, "");
+  const found = new Set();
+  for (const m of plain.matchAll(/\]\(([^)\s]+)[^)]*\)/g)) if (!/^(https?:|mailto:|#)/i.test(m[1])) found.add(m[1]);
+  for (const m of plain.matchAll(/(?<![\w\\/.-])(?:[A-Za-z]:[\\/]|(?:work|round-\d+|writing)[\\/])[^\s`)\]]+/g)) found.add(m[0]);
+  return [...found];
 }
 
 // ---- Attempts ----------------------------------------------------------------------------------

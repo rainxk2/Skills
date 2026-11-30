@@ -203,7 +203,7 @@ the audit, and changes the rest:
    [committee-writer](../committee-writer/README.md): a summary first, `[n]` citations in the body,
    and every claim with its source and audit result in an evidence appendix. It writes in the chosen
    language: English, or Korean (with `humanizerSkill`, when set). The runner checks that every
-   number, citation and figure survived, then the Arbiter compares the draft with its own report and sends them back (`finish --revise`)
+   number and figure survived and that no file on this computer is named, then the Arbiter compares the draft with its own report and sends them back (`finish --revise`)
    until no fact changed (`finish --approve`). After 3 drafts that still change facts, the
    Arbiter's own version ships, unpolished, with a note.
 6. **The folder.** The runner builds `research-NNN-<title>/` in the folder you started from:

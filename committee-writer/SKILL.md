@@ -37,7 +37,8 @@ the Arbiter's report.
    node <skill>/writer.mjs build "<folder>"
    ```
 
-   It checks that every number, citation and figure of the Arbiter's report survived, then makes
+   It checks that every number and figure of the Arbiter's report survived and that no file on
+   this computer is named, then makes
    `writer/report.docx` and `writer/report.pdf`. Links to local files become plain text in both. If
    it lists problems, fix the draft and build again.
 6. **Tell the user** where the Word and PDF files are, and any problem the build listed.
