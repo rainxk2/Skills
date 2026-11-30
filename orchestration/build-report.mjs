@@ -167,7 +167,7 @@ async function build() {
   const rootOnly = typeof process.getuid === "function" && process.getuid() === 0 ? ["--no-sandbox"] : [];
   const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
   const viaProxy = proxy ? [`--proxy-server=${proxy.replace(/\/\/[^@/]*@/, "//")}`] : [];
-  const proc = spawn(browser, ["--headless=new", "--disable-gpu", "--no-first-run", ...rootOnly, ...viaProxy, "--remote-debugging-port=0", `--user-data-dir=${path.join(work, "profile")}`, pathToFileURL(path.join(work, "draw.html")).href], { stdio: "ignore" });
+  const proc = spawn(browser, ["--headless=new", "--disable-gpu", "--no-first-run", ...rootOnly, ...viaProxy, "--remote-debugging-port=0", `--user-data-dir=${path.join(work, "profile")}`, pathToFileURL(path.join(work, "draw.html")).href], { stdio: "ignore", windowsHide: true });
   try {
     // The browser writes the debugging port it picked into its profile.
     const portFile = path.join(work, "profile", "DevToolsActivePort");

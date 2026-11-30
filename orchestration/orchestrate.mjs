@@ -335,7 +335,7 @@ function cmdFinish() {
       const video = existsSync(rd) ? readdirSync(rd, { recursive: true }).map(String).find((f) => /\.(webm|mp4|mov)$/i.test(f)) : null;
       if (video) args.push("--video", `${i + 1}=${path.relative(dir, path.join(rd, video))}`);
     });
-    const built = spawnSync(process.execPath, args, { encoding: "utf8", env: process.env });
+    const built = spawnSync(process.execPath, args, { encoding: "utf8", windowsHide: true, env: process.env });
     if (built.status === 0) {
       for (const id of merged) rmSync(reportDir(dir, id), { recursive: true, force: true });
       reportLine = `Report: ${(built.stdout || "").trim()}`;

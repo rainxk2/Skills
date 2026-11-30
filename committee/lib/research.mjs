@@ -203,7 +203,7 @@ function exists(file) {
 }
 
 function onPath(cmd) {
-  const r = spawnSync(process.platform === "win32" ? "where" : "which", [cmd], { encoding: "utf8" });
+  const r = spawnSync(process.platform === "win32" ? "where" : "which", [cmd], { encoding: "utf8", windowsHide: true });
   return r.status === 0 ? String(r.stdout).split(/\r?\n/).find(Boolean) : null;
 }
 

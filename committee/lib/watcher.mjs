@@ -38,6 +38,7 @@ const chat = await import(new URL("../../coordinator/lib/paseo.mjs", import.meta
 const EVERY_MS = Number(process.env.COMMITTEE_WATCH_EVERY_MS ?? 5 * 60_000);
 const HEARTBEAT_LATE_MS = Number(process.env.COMMITTEE_HEARTBEAT_LATE_MS ?? 20 * 60_000);
 const WATCHER = "watcher";
+const THREAD_LONG_MIN = Number(process.env.COMMITTEE_THREAD_LONG_MIN ?? 15);
 
 const files = (dir) => ({
   pid: path.join(dir, "watcher.json"),
@@ -165,7 +166,7 @@ export function hangPrompt({ agents, answerPath }) {
     "Role: watcher",
     "",
     "You watch AI agents that are working on a job right now. For each agent below, decide from its latest output whether it is still working or looks hung.",
-    "Hung means: the output has not moved since the last check 5 minutes ago and the last lines show no long-running step (a build, a test run, a download, a long think); or it repeats the same step over and over; or it waits for input nobody will give (a prompt, a permission question, a login).",
+    "Hung means: the output has not moved since the last check 5 minutes ago and the last lines show no long-running step (a build, a test run, a download, a long think); or it repeats the same step over and over; or it waits for input nobody will give (a prompt, a permission question, a login); or one command has run far longer than such a command should and gives no result, even if the agent keeps writing that it is still waiting for it.",
     "Working means anything else. A quiet stretch during a build or a test run is working. When unsure, say working.",
     "",
     ...agents.flatMap((a) => [
@@ -360,16 +361,22 @@ async function checkThreads({ dir, hb, seen, env, tell, config }) {
   const spec = watcherSpec(config, "coordinator");
   const sigs = seen.sigs || {};
   seen.sigs = {};
+  // When each thread was first seen working in its current stretch, so one that keeps posting
+  // "still running" notes about a command that never ends is still looked at.
+  const busy = seen.busySince || {};
+  seen.busySince = Object.fromEntries(working.map(({ t }) => [t.agentId, busy[t.agentId] || Date.now()]));
   if (!spec || !working.length) return;
   const agents = working.map(({ t, info }) => {
     const logs = paseo(["logs", t.agentId, "--tail", "15"], env);
     const tail = logs.status === 0 ? String(logs.stdout || "").trim().split(/\r?\n/).filter(Boolean).slice(-15) : [];
     const sig = tail.join("\n");
-    return { id: t.agentId, name: t.id, title: t.title, model: info.Model || info.model, started: t.date, tail, sig, changed: sigs[t.agentId] === undefined ? null : sigs[t.agentId] !== sig };
+    const busyMin = Math.round((Date.now() - seen.busySince[t.agentId]) / 60_000);
+    return { id: t.agentId, name: t.id, title: t.title, model: info.Model || info.model, started: `${t.date}, working without a break for about ${busyMin} min`, busyMin, tail, sig, changed: sigs[t.agentId] === undefined ? null : sigs[t.agentId] !== sig };
   });
   seen.sigs = Object.fromEntries(agents.map((a) => [a.id, a.sig]));
-  // The first look at a thread, or output that moved since the last one: it is working.
-  const quiet = agents.filter((a) => a.changed === false);
+  // Judged: a thread whose output did not move since the last check, and one that has worked
+  // without a break for over THREAD_LONG_MIN minutes even though its output moves.
+  const quiet = agents.filter((a) => a.changed === false || a.busyMin >= THREAD_LONG_MIN);
   if (!quiet.length) return;
   const work = path.join(dir, "watcher");
   const answerPath = path.join(work, "answer.json");
@@ -382,7 +389,7 @@ async function checkThreads({ dir, hb, seen, env, tell, config }) {
   for (const v of Array.isArray(verdicts) ? verdicts : []) {
     const a = quiet.find((x) => x.name === v?.name);
     if (!a || v.state !== "hung") continue;
-    const key = `thread-hung-${a.id}-${a.sig.length}`;
+    const key = `thread-hung-${a.id}-${seen.busySince[a.id]}`;
     if (seen.told[key]) continue;
     tell(`Watcher: thread ${a.name} ("${a.title}") is still working but looks hung: ${String(v.reason || "").trim() || "its output has not moved"}. Read where it got to (thread last --id ${a.name}), then decide: leave it, send it a message (thread say), or start it again.`);
     seen.told[key] = true;

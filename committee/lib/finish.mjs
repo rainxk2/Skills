@@ -35,7 +35,7 @@ async function ask(spec, cfg, opts, answerPath, valid) {
 }
 
 function git(repo, args) {
-  return spawnSync("git", ["-C", repo, ...args], { encoding: "utf8" });
+  return spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", windowsHide: true });
 }
 
 // The runner, not an agent, runs the test, so its output cannot be summarised away or invented.
