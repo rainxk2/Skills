@@ -1,6 +1,8 @@
 // What each fresh agent is told. Members get their rules from member.md beside the runner;
 // the other roles are small enough that the whole job fits here.
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const list = (lines) => lines.filter(Boolean).join("\n");
 
@@ -106,15 +108,18 @@ export function auditorPrompt({ claim, excerptsPath, answerPath }) {
   ]);
 }
 
-// One report, in the language the user chose. The Arbiter's report is in English; a Korean report is
-// the Writer's translation, worded with the humanizer skill when one is set.
+// The committee-writer's rules, installed beside the committee. The same rules hold when the user
+// calls committee-writer on its own.
+export const writingRulesPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "committee-writer", "writing.md");
+
+// One report for a reader outside the work, in the language the user chose, from the Arbiter's
+// audited report. A Korean report is worded with the humanizer skill when one is set.
 export function writerPrompt({ sourcePath, draftPath, language, feedbackPath, problems, humanizerSkill, figuresDir }) {
   const korean = language === "korean";
+  const rules = existsSync(writingRulesPath) ? readFileSync(writingRulesPath, "utf8").trim() : null;
   return list([
     "Role: report writer",
-    korean
-      ? "A research committee finished, and its Arbiter wrote the report in English. You write it in Korean, as a Korean writer would, without changing a single fact."
-      : "A research committee finished, and its Arbiter wrote the report. You make it read well, as a person would write it, without changing a single fact.",
+    `A research committee finished, and its Arbiter wrote an audited report. You write the report a reader outside the work will read, in ${korean ? "Korean" : "English"}, without changing a single fact.`,
     "",
     `- The Arbiter's report: ${sourcePath}`,
     `- Its figures (image links like figures/comparison.png point here): ${figuresDir}`,
@@ -122,10 +127,7 @@ export function writerPrompt({ sourcePath, draftPath, language, feedbackPath, pr
     feedbackPath ? `- This is a revision. The Arbiter found facts your last draft changed: ${feedbackPath}. Fix exactly those in ${draftPath}, and keep the rest.` : "",
     problems && problems.length ? `- The runner's check of your last draft found: ${problems.join("; ")}. Fix these.` : "",
     "",
-    "Rules:",
-    "- Keep every number, result, citation (the file references in parentheses or backticks), image link, table and code block exactly as it is. Keep every heading, in the same order.",
-    "- Change wording only: shorter sentences, plain words, no filler, no repetition. Never add a claim, a number or a source, and never drop one.",
-    korean ? "- Say exactly what the English report says. Keep technical terms, metric names, method names, library names and code in English." : "",
+    rules || `Rules: the committee-writer rules were not found at ${writingRulesPath}. Write for a reader outside the work, keep every number, citation and image link, cite claims as [n] in the body, and give every claim with its source and audit result in an appendix.`,
     "",
     `Write the ${korean ? "Korean" : "English"} report to ${draftPath}. Write nothing anywhere else. Do not reply with a summary: the file is the result.`,
   ]);
