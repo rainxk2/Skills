@@ -6,7 +6,7 @@ import { appendFileSync, writeFileSync } from "node:fs";
 const SCRIPT_AUTHOR = ["-c", "user.name=Orchestration", "-c", "user.email=orchestration@localhost"];
 
 export function git(cwd, args, { input } = {}) {
-  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", input, maxBuffer: 64 * 1024 * 1024 });
+  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", input, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   return { ok: r.status === 0, out: (r.stdout || "").trim(), err: (r.stderr || "").trim(), status: r.status };
 }
 

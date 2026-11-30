@@ -41,7 +41,7 @@ export function killAll() {
 export function killTree(pid) {
   if (!pid) return;
   try {
-    if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
+    if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
     else process.kill(-pid, "SIGTERM");
   } catch {
     try {
@@ -56,7 +56,7 @@ export function killTree(pid) {
 // here are built by the runner, never by an agent, and anything cmd.exe would reinterpret is refused.
 export function resolveCommand(cmd, args) {
   if (process.platform !== "win32" || /\.(exe|com)$/i.test(cmd)) return { file: cmd, args };
-  const found = spawnSync("where", [cmd], { encoding: "utf8" });
+  const found = spawnSync("where", [cmd], { encoding: "utf8", windowsHide: true });
   const first = String(found.stdout || "").split(/\r?\n/).find(Boolean);
   if (first && /\.(exe|com)$/i.test(first)) return { file: first, args };
   for (const a of [first || cmd, ...args]) {

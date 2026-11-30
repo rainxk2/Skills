@@ -134,7 +134,7 @@ function createLoopDir(root) {
 
 // Runs one of the other runners and returns its JSON answer.
 function runner(script, args) {
-  const r = spawnSync(process.execPath, [script, ...args, "--json"], { encoding: "utf8", env: process.env });
+  const r = spawnSync(process.execPath, [script, ...args, "--json"], { encoding: "utf8", windowsHide: true, env: process.env });
   try {
     return JSON.parse(r.stdout);
   } catch {
@@ -162,7 +162,7 @@ function cmdNew() {
   const arbiter = opt("arbiter");
   if (!repo || !existsSync(repo) || !statSync(repo).isDirectory()) return answer(false, [`No folder at ${repo || "(none given)"}.`], "pass --repo with the repository the problem is about.");
   if (!FAMILIES.includes(arbiter)) return answer(false, ["--arbiter must be claude or codex: the family of the model you are."], "run new again with --arbiter claude or --arbiter codex.");
-  const top = spawnSync("git", ["-C", repo, "rev-parse", "--show-toplevel"], { encoding: "utf8" });
+  const top = spawnSync("git", ["-C", repo, "rev-parse", "--show-toplevel"], { encoding: "utf8", windowsHide: true });
   if (top.status !== 0) return answer(false, [`${repo} is not a git repository, so Orchestration cannot build in it.`], "pass --repo with a git repository.");
   const title = opt("title") || path.basename(repo);
   const { n, dir } = createLoopDir(path.join(loopsRoot(s.loop), path.basename(repo)));

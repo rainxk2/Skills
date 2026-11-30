@@ -124,7 +124,7 @@ const stopped = (dir, run) => {
 };
 
 function repoChanges(repo) {
-  const r = spawnSync("git", ["-C", repo, "status", "--porcelain"], { encoding: "utf8" });
+  const r = spawnSync("git", ["-C", repo, "status", "--porcelain"], { encoding: "utf8", windowsHide: true });
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
