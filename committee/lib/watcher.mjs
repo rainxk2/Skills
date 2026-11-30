@@ -363,6 +363,7 @@ function replace({ dir, kind, hb, info, env, log, config }) {
     if (spec) info = { ...(info || {}), Model: spec.model, Thinking: spec.effort || "auto", Provider: chat ? chat.paseoProvider(spec, env) : spec.paseoProvider || spec.family, Mode: chat ? chat.paseoMode(spec, "coordinator") : info?.Mode, Name: info?.Name || `Coordinator: ${path.basename(repo || dir)}`, Cwd: repo || info?.Cwd };
     if (repo) extra.push("--label", `arbiter-coordinator=${path.basename(repo)}`);
     if (info?.Mode) extra.push("--mode", String(info.Mode));
+    if (spec && chat) extra.push(...chat.fastArgs(spec));
     // Started on its own, not as a chat of the coordinator it replaces.
     env = { ...env };
     delete env.PASEO_AGENT_ID;

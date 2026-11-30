@@ -24,7 +24,7 @@ import { loadConfig, resolveRole } from "../committee/lib/config.mjs";
 import { binary, resolveCommand } from "../committee/lib/launch.mjs";
 import { heartbeat } from "../committee/lib/watcher.mjs";
 import { load as loadMemory, memoryFile, noteFiles, notesDir, repoRoot } from "../project-memory/lib/store.mjs";
-import { paseoMode, paseoProvider } from "./lib/paseo.mjs";
+import { fastArgs, paseoMode, paseoProvider } from "./lib/paseo.mjs";
 import { addThread, addWaiting, dropThread, endWaiting, findThread, jobDir, load, noteThread, update } from "./lib/shortterm.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -123,6 +123,7 @@ function startChat({ spec, role, repo, title, label, promptFile }) {
   if (spec.effort) args.push("--thinking", spec.effort);
   const mode = paseoMode(spec, role);
   if (mode) args.push("--mode", mode);
+  args.push(...fastArgs(spec));
   args.push(`Read ${promptFile} and do exactly what it says.`);
   const r = paseo(args);
   const id = (/"agentId"\s*:\s*"([^"]+)"/.exec(r.stdout || "") || [])[1];

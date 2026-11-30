@@ -51,3 +51,10 @@ export function paseoMode(spec, role) {
   if (spec.family === "claude") return { "read-only": "default", edit: "acceptEdits", full: "bypassPermissions" }[level];
   return level === "full" ? "full-access" : "auto";
 }
+
+// Fast (Codex only). The `paseo` CLI has no switch for it, so the chat is started with this marker
+// and Paseo's Memory plugin turns Fast on when it sees it (memory-plugin, agent.create.before).
+export const FAST_MARKER = "ARBITER_FAST";
+export function fastArgs(spec) {
+  return spec.family === "codex" && spec.fast ? ["--env", `${FAST_MARKER}=1`] : [];
+}

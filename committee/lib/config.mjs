@@ -152,12 +152,13 @@ export function loadConfig(env = process.env) {
     }
     const named = typeof ref === "string";
     config.coordinator[key] = pick(ref, `coordinator.${key}`);
-    roles.push([config.coordinator[key], `coordinator.${key}`, named]);
+    // Always a Paseo chat, where Fast works whatever launcher the runners use.
+    roles.push([config.coordinator[key], `coordinator.${key}`, named, true]);
   }
   if (!["english", "korean"].includes(config.reportLanguage)) errors.push('reportLanguage must be "english" or "korean"');
   if (typeof config.humanizerSkill !== "string" || (config.humanizerSkill && !/^[\w:.-]+$/.test(config.humanizerSkill))) errors.push("humanizerSkill must be empty or a skill name (letters, digits, _ : . -)");
   if (config.launcher === "paseo") {
-    for (const [spec, where] of roles) if (spec && spec.fast) errors.push(`${where}: fast mode works only with the cli launcher`);
+    for (const [spec, where, , paseoChat] of roles) if (spec && spec.fast && !paseoChat) errors.push(`${where}: fast mode works only with the cli launcher`);
   }
   if (!LAUNCHERS.includes(config.launcher)) errors.push(`launcher must be one of ${LAUNCHERS.join(", ")}`);
   if (!Number.isInteger(config.maxRounds) || config.maxRounds < 3 || config.maxRounds > 10) errors.push("maxRounds must be a whole number from 3 to 10");
