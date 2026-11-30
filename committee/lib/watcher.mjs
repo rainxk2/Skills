@@ -73,7 +73,10 @@ export function heartbeat(dir, kind, env = process.env) {
   if (!dir || !existsSync(dir)) return;
   const f = files(dir);
   const previous = readJson(f.heartbeat) || {};
-  const agentId = env.PASEO_AGENT_ID?.trim() || previous.agentId || null;
+  // An agent started by a runner (the Loop's Orchestrator) inherits PASEO_AGENT_ID from the chat
+  // that started the runner; that id is not its own, so it is watched through the registry instead.
+  const ranByRunner = Boolean(env.COMMITTEE_AGENT_NAME);
+  const agentId = ranByRunner ? null : env.PASEO_AGENT_ID?.trim() || previous.agentId || null;
   writeFileSync(
     f.heartbeat,
     JSON.stringify({ at: new Date().toISOString(), agentId, registry: env.COMMITTEE_AGENT_REGISTRY || previous.registry || null, name: env.COMMITTEE_AGENT_NAME || previous.name || null }, null, 2) + "\n",
@@ -193,8 +196,10 @@ export async function checkOnce({ dir, kind, env = process.env, log = () => {} }
   // A coordinator and its threads are always Paseo chats, whatever launcher the runners use.
   const usesPaseo = config.launcher === "paseo" || kind === "coordinator";
   const hb = readJson(f.heartbeat) || {};
+  // The Arbiter, or an Orchestrator in a Paseo chat, is a Paseo agent whatever launcher the
+  // members use, so it is told and replaced through Paseo.
   const tell = (text) => {
-    if (!hb.agentId || !usesPaseo) return log(`no Orchestrator or Arbiter to tell: ${text}`);
+    if (!hb.agentId) return log(`no Orchestrator or Arbiter to tell: ${text}`);
     log(`told ${hb.agentId}: ${text.split("\n")[0]}`);
     send(hb.agentId, text, dir, env);
   };
@@ -208,18 +213,32 @@ export async function checkOnce({ dir, kind, env = process.env, log = () => {} }
 
   // 1. The Orchestrator or Arbiter. A replacement starts from the job's status, so nothing else
   // needs telling this time.
-  if (usesPaseo && hb.agentId) {
+  if (hb.agentId) {
     const info = inspect(hb.agentId, env);
     const status = info ? String(info.Status || info.status || "").toLowerCase() : "missing";
-    const waiting = status === "idle" || (info && (info.PendingPermissions || []).length > 0);
+    // Paseo closes a chat that sat idle for an hour and reopens it on the next message, so
+    // "closed" is a chat waiting on the user, not a dead one.
+    const waiting = status === "idle" || status === "closed" || (info && (info.PendingPermissions || []).length > 0);
     const late = Date.now() - Date.parse(hb.at || 0) > HEARTBEAT_LATE_MS;
     // Paseo can fail to answer for a moment: "missing" counts only on two checks in a row.
     seen.missing = status === "missing" ? (seen.missing || 0) + 1 : 0;
-    const dead = ["error", "closed"].includes(status) || seen.missing >= 2;
+    const dead = status === "error" || seen.missing >= 2;
     if (!waiting && (dead || (status === "running" && late))) {
       log(`${hb.agentId} is ${dead ? `dead (${status})` : "hung (no heartbeat for over 20 minutes)"}; replacing it`);
       replace({ dir, kind, hb, info, env, log, config });
       seen.missing = 0;
+      writeFileSync(f.seen, JSON.stringify(seen, null, 2) + "\n");
+      return;
+    }
+  }
+
+  // An Orchestrator started by the Loop's runner: the runner restarts it when it crashes, and a
+  // heartbeat over 20 minutes late means it hung.
+  if (!hb.agentId && hb.registry && hb.name) {
+    const a = listAgents(hb.registry).find((x) => x.name === hb.name || x.name.startsWith(`${hb.name}-restart`));
+    if (a && Date.now() - Date.parse(hb.at || 0) > HEARTBEAT_LATE_MS) {
+      log(`${a.name} is hung (no heartbeat for over 20 minutes); replacing it`);
+      replace({ dir, kind, hb, info: null, env, log, config });
       writeFileSync(f.seen, JSON.stringify(seen, null, 2) + "\n");
       return;
     }
