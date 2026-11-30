@@ -8,6 +8,7 @@
 //
 //   # Coordinator notes: <name>
 //   (fixed header lines)
+//   Last used: T4, Q2   (so a number is never given twice)
 //   ## Threads           - **T1** `<Paseo agent id>` <title> :: <where it stands> _(kind, date)_
 //   ## Waiting on Andy   - **Q1** `T1` <the question, in the thread's or Andy's own words> _(date)_
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -31,11 +32,13 @@ const THREAD = /^- \*\*(T\d+)\*\* `([^`]*)` (.*?) :: (.*?) _\(([a-z]+), (\d{4}-\
 const WAITING = /^- \*\*(Q\d+)\*\* `([^`]*)` (.*?) _\((\d{4}-\d{2}-\d{2})\)_$/;
 
 export function parse(text, repo) {
-  const st = { name: path.basename(repo), repo, threads: [], waiting: [] };
+  const st = { name: path.basename(repo), repo, threads: [], waiting: [], last: { T: 0, Q: 0 } };
   let section = null;
   for (const raw of String(text || "").replace(/^﻿/, "").split(/\r?\n/)) {
     const line = raw.trimEnd();
-    if (line === "## Threads") section = "threads";
+    const used = /^Last used: T(\d+), Q(\d+)$/.exec(line);
+    if (used) st.last = { T: Number(used[1]), Q: Number(used[2]) };
+    else if (line === "## Threads") section = "threads";
     else if (line === "## Waiting on Andy") section = "waiting";
     else if (/^#{1,3} /.test(line)) section = null;
     else if (section === "threads") {
@@ -58,6 +61,7 @@ export function render(st) {
     `# Coordinator notes: ${st.name}`,
     "",
     `Repo: ${st.repo}`,
+    `Last used: T${st.last.T}, Q${st.last.Q}`,
     "",
     "The short-term memory of this repo's coordinator: the chats it started and what is waiting on Andy. Only the coordinator reads and changes it, with coordinator.mjs. Lasting facts and decisions go into memory.md.",
     "",
@@ -90,7 +94,13 @@ export async function update(repo, change, env = process.env) {
   });
 }
 
-const nextId = (items, prefix) => `${prefix}${Math.max(0, ...items.map((i) => Number(i.id.slice(1)) || 0)) + 1}`;
+// A number is never given twice, even after its line was dropped, so "T1" in an old message still
+// means one chat.
+const nextId = (st, items, prefix) => {
+  const n = Math.max(st.last?.[prefix] || 0, ...items.map((i) => Number(i.id.slice(1)) || 0)) + 1;
+  st.last = { T: 0, Q: 0, ...st.last, [prefix]: n };
+  return `${prefix}${n}`;
+};
 
 export function findThread(st, id) {
   const t = st.threads.find((x) => x.id === String(id || "").toUpperCase() || x.agentId === id);
@@ -100,7 +110,7 @@ export function findThread(st, id) {
 
 export function addThread(st, { agentId, title, kind, note }) {
   if (!KINDS.includes(kind)) throw new Error(`a thread is one of ${KINDS.join(", ")}`);
-  const t = { id: nextId(st.threads, "T"), agentId, title: oneLine(title), note: oneLine(note) || "started", kind, date: today() };
+  const t = { id: nextId(st, st.threads, "T"), agentId, title: oneLine(title), note: oneLine(note) || "started", kind, date: today() };
   st.threads.push(t);
   return t;
 }
@@ -121,7 +131,7 @@ export function dropThread(st, id) {
 
 export function addWaiting(st, thread, text) {
   if (!oneLine(text)) throw new Error("the text is empty");
-  const w = { id: nextId(st.waiting, "Q"), thread: thread ? findThread(st, thread).id : "", text: oneLine(text), date: today() };
+  const w = { id: nextId(st, st.waiting, "Q"), thread: thread ? findThread(st, thread).id : "", text: oneLine(text), date: today() };
   st.waiting.push(w);
   return w;
 }
