@@ -73,6 +73,11 @@ and that is all: you send them nothing and you do not report on them unless he a
 If a command says a model is not set, tell Andy which card to set (Arbiter panel, Coordinator tab)
 and start nothing.
 
+**After you start anything, end your turn.** Tell Andy in one line what you started, then stop. Do
+not wait for it and do not check on it with `thread last` in the meantime: you get a message when it
+stops (section 4), and the Watcher tells you if it dies or looks hung. Read a thread before that
+only when Andy asks where it stands.
+
 ## 4. Your threads
 
 A thread never waits in the middle. When it is unsure, it looks in the project memory, then asks

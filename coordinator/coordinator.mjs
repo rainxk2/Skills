@@ -33,6 +33,9 @@ const SKILL = path.join(HERE, "SKILL.md");
 const MEMORY = path.resolve(HERE, "..", "project-memory", "memory.mjs");
 const skillOf = (name) => path.resolve(HERE, "..", name, "SKILL.md");
 
+// Printed after every start: a coordinator that keeps checking on a chat holds its own turn open
+// for as long as the chat works.
+const WAIT = "It works on its own now. Tell Andy it started and end your turn. Do not wait for it or check on it: you get a message when it stops.";
 const CARD = { coordinator: "Coordinator", thread: "Thread", arbiter: "Arbiter", watcher: "Watcher" };
 
 // ---- arguments ----------------------------------------------------------------------------------
@@ -287,6 +290,7 @@ try {
     writeFileSync(promptFile, threadBrief({ repo, id: t.id, brief }));
     const agentId = await started(t, () => startChat({ spec, role: "thread", repo, title, label: `arbiter-thread=${path.basename(repo)}`, promptFile }));
     say(`started ${t.id}: "${title}" (${spec.name || spec.model}), Paseo chat ${agentId}.`);
+    say(WAIT);
     say("You are told when it stops. Do not wait for it.");
   } else if (cmd === "run") {
     beat();
@@ -304,6 +308,7 @@ try {
     writeFileSync(promptFile, arbiterBrief({ repo, id: t.id, kind, brief }));
     const agentId = await started(t, () => startChat({ spec, role, repo, title: `${name}: ${title}`, label: `arbiter-thread=${path.basename(repo)}`, promptFile }));
     say(`started ${t.id}: ${name} "${title}" (${spec.name || spec.model}), Paseo chat ${agentId}.`);
+    say(WAIT);
     say("You are told when it stops. Its questions are for Andy: show them to him, never answer them yourself.");
   } else if (cmd === "thread" && sub === "last") {
     beat();
