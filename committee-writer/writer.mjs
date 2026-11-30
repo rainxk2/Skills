@@ -64,8 +64,8 @@ function build(folder) {
   const state = JSON.parse(readIfExists(path.join(folder, "writer", "writer.json")) || "null");
   if (!state) fail([`Run prepare first: node ${path.join(here, "writer.mjs")} prepare "${folder}"`]);
   const p = paths(folder, state.language);
-  const problems = factCheck(readFileSync(p.source, "utf8"), readIfExists(p.draft), path.basename(p.draft));
-  if (problems.length) fail(["The draft cannot be built yet:", ...problems.map((x) => `- ${x}`), "next: fix the draft (every number, citation and figure of the Arbiter's report stays), then build again."]);
+  const problems = factCheck(readFileSync(p.source, "utf8"), readIfExists(p.draft), path.basename(p.draft), { citations: false });
+  if (problems.length) fail(["The draft cannot be built yet:", ...problems.map((x) => `- ${x}`), "next: fix the draft (every number and figure of the Arbiter's report stays, and no file on this computer is named), then build again."]);
   const made = convert(p.draft, { pandoc: findPandoc(), browser: findBrowser(), resourcePath: folder, outBase: path.join(p.out, "report") });
   for (const f of made.files) say(`made ${f}`);
   if (made.problems.length) fail(["Problems:", ...made.problems.map((x) => `- ${x}`)]);

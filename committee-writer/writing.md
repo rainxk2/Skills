@@ -15,8 +15,10 @@ Word file, not the folders. Write for them.
 - Explain every term the reader may not know the first time it appears, in one short clause.
   Keep names of methods, models, libraries and metrics as they are (SIFT, YOLO26n-OBB, polygon IoU).
 - Short sentences, plain words, no filler, no repetition. One idea per paragraph.
-- Never write a path on this computer (`C:\...`, `/Users/...`) and never link to a local file.
-  Links are only for web sources (`https://...`). Images stay as image links.
+- Never write a file name or path: not `C:\...`, not `work/c2/runs/...`, not `round-2/...`, not a
+  link to a local file. The Arbiter cites files; you say in words what each one is. Links are only
+  for web sources (`https://...`). Images stay as image links. The build refuses a draft that
+  names a local file.
 
 ## The facts
 
@@ -41,15 +43,13 @@ The Arbiter's report is the only source. Its claims were audited; yours are not.
 4. **Appendix A: Evidence**, in full. One row or item per claim of the Arbiter's report, in its
    numbering, none left out:
    - the claim, in plain words;
-   - where it comes from: what the file is in plain words ("evaluation run of the final method"),
-     then the file reference exactly as the Arbiter wrote it, in backticks (`work/c2/runs/046-dual-end-real.txt:17-20`);
+   - where it comes from, in words only: what was measured or read ("the evaluation run of the
+     final method on the four test photos", "Wang et al. 2023, a study of rebar segmentation").
+     Never the file name or path the Arbiter cited: the reader cannot open it;
    - what the independent audit found: "Supported", or "Partly supported" with its reason in one
      plain sentence, and so on for every other result.
-
-   Open the appendix with one line: the file references are relative to the folder delivered with
-   the report, and files under `work/c1/` and `work/c2/` are in `work/rounds/c1/` and
-   `work/rounds/c2/` there.
-5. **Appendix B: Test environment**, every line of it, as a plain list.
+5. **Appendix B: Test environment**, every item and version in it, as a plain list. Leave out the
+   folders where things were installed (`work/c1/.venv`): the reader needs the versions, not the paths.
 
 ## Language
 
