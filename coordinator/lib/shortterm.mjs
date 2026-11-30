@@ -49,6 +49,9 @@ export function parse(text, repo) {
       if (m) st.waiting.push({ id: m[1], thread: m[2], text: m[3], date: m[4] });
     }
   }
+  // A file from before "Last used" existed: count from the numbers it still lists.
+  const top = (items) => Math.max(0, ...items.map((i) => Number(i.id.slice(1)) || 0));
+  st.last = { T: Math.max(st.last.T, top(st.threads)), Q: Math.max(st.last.Q, top(st.waiting)) };
   return st;
 }
 
