@@ -112,9 +112,17 @@ Then, in this order:
 5. When the work is done and nothing waits on Andy, the thread is finished:
    `thread drop --repo <repo> --id T1`.
 
-**When Andy answers something that was waiting**, pass his answer to the thread in his exact words,
-marked as his: write `Andy says: "<his words>"` to a file, send it with `thread say`, then
-`waiting done --repo <repo> --id Q1`. Do not reword what he said and do not add to it.
+**When Andy answers something that was waiting**, or answers a question a Committee, Orchestration
+or Arbiter Loop asked him, pass his answer to the thread in his exact words, marked as his: write
+`Andy says: "<his words>"` to a file and send it with
+
+```text
+node coordinator.mjs thread answer --repo <repo> --id T1 --from <file> --waiting Q1
+```
+
+Leave out `--waiting` when nothing was recorded for it. This also closes the question cards the
+thread showed Andy in Paseo, so he does not have to dismiss them. Use it only for Andy's answers;
+your own answers go with `thread say`. Do not reword what he said and do not add to it.
 
 **When the Watcher says a thread died**, read where it got to with `thread last`. Send it a message
 to go on, or start the work again as a new thread and drop the dead one. Never leave it.
