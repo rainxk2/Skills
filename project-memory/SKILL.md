@@ -12,7 +12,7 @@ user-invocable: false
 Each repo has one memory file, outside the repo, at `Documents\.arbiter-memory\<repo folder name>\memory.md`.
 Every agent reads it. Only the **Orchestrator**, the **Arbiter** and the **coordinator** change it, and
 only with the command in this folder: `node <this skill's folder>/memory.mjs`. Never edit the file by
-hand. Andy edits it in Paseo (right-click the project, Project settings, Memory).
+hand. Andy edits it in Paseo, on the Memory screen in the sidebar.
 
 If you are any other agent (an Implementer, a Reviewer, a Committee seat, a normal chat), stop here:
 read the memory, never change it. When it does not answer something you are unsure about, ask the
@@ -25,6 +25,9 @@ Orchestrator or the Arbiter the way your instructions say.
   each machine or service, and where its key is kept. Never the key, password or token itself; the
   command refuses anything that looks like one.
 - **Decisions**: what was decided and why. Pass `--by` with the run or judgement that decided it.
+- **Notes**: other files written for agents, in the `notes` folder beside the memory, one line each
+  saying what the file is for. Read the one that fits your work. Only the coordinator writes them
+  (`note`, `unnote`).
 - **Ongoing work**: what is being worked on now. The Committee and Orchestration runners add, update
   and remove their own line themselves; only the Orchestrator and the Arbiter may touch it.
 

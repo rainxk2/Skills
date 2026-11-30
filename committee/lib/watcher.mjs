@@ -18,7 +18,11 @@
 // The Orchestrator or Arbiter in turn keeps the Watcher alive: every heartbeat starts it again if it
 // is not running.
 //
-//   node watcher.mjs --dir <job folder> --kind committee|orchestration
+// A repo's coordinator has a Watcher too (kind "coordinator"; its job folder is the coordinator's
+// own folder beside the repo's memory). The coordinator is one long-lived chat, so its rules differ:
+// see checkCoordinator below.
+//
+//   node watcher.mjs --dir <job folder> --kind committee|orchestration|coordinator
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -27,7 +31,10 @@ import { loadConfig, resolveRole } from "./config.mjs";
 import { binary, listAgents, resolveCommand, runAgent } from "./launch.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
-export const KINDS = ["committee", "orchestration"];
+export const KINDS = ["committee", "orchestration", "coordinator"];
+// The coordinator's list of the chats it started sits beside this skill when it is installed.
+const shortterm = await import(new URL("../../coordinator/lib/shortterm.mjs", import.meta.url).href).catch(() => null);
+const chat = await import(new URL("../../coordinator/lib/paseo.mjs", import.meta.url).href).catch(() => null);
 const EVERY_MS = Number(process.env.COMMITTEE_WATCH_EVERY_MS ?? 5 * 60_000);
 const HEARTBEAT_LATE_MS = Number(process.env.COMMITTEE_HEARTBEAT_LATE_MS ?? 20 * 60_000);
 const WATCHER = "watcher";
@@ -183,7 +190,8 @@ export async function checkOnce({ dir, kind, env = process.env, log = () => {} }
   const loaded = loadConfig(env);
   if (!loaded.ok) return log(`config: ${loaded.errors.join("; ")}`);
   const config = loaded.config;
-  const usesPaseo = config.launcher === "paseo";
+  // A coordinator and its threads are always Paseo chats, whatever launcher the runners use.
+  const usesPaseo = config.launcher === "paseo" || kind === "coordinator";
   const hb = readJson(f.heartbeat) || {};
   const tell = (text) => {
     if (!hb.agentId || !usesPaseo) return log(`no Orchestrator or Arbiter to tell: ${text}`);
@@ -191,6 +199,12 @@ export async function checkOnce({ dir, kind, env = process.env, log = () => {} }
     send(hb.agentId, text, dir, env);
   };
   const seen = readJson(f.seen) || { sigs: {}, told: {} };
+
+  if (kind === "coordinator") {
+    if (hb.agentId && checkCoordinator({ dir, hb, seen, env, log, config }) === "fine") checkThreads({ dir, hb, seen, env, tell });
+    writeFileSync(f.seen, JSON.stringify(seen, null, 2) + "\n");
+    return;
+  }
 
   // 1. The Orchestrator or Arbiter. A replacement starts from the job's status, so nothing else
   // needs telling this time.
@@ -251,6 +265,74 @@ export async function checkOnce({ dir, kind, env = process.env, log = () => {} }
   writeFileSync(f.seen, JSON.stringify(seen, null, 2) + "\n");
 }
 
+// The coordinator. Paseo closes a chat that sat idle for an hour and reopens it on its next message,
+// so a closed coordinator is one that waits, unless it was working at the last check: then its turn
+// was cut off. Dead: it errored, Paseo no longer knows it, or it was cut off. Hung: working with no
+// heartbeat for over 20 minutes. Either way the same chat is told to go on first (its history and
+// Andy's place in it stay); a chat that is still dead or hung at the next check is replaced by a new
+// one with the model on the Coordinator card.
+function checkCoordinator({ dir, hb, seen, env, log, config }) {
+  const f = files(dir);
+  const info = inspect(hb.agentId, env);
+  if (info?.Archived) {
+    // Andy archived the chat. Nothing is watched until he opens a coordinator for this repo again.
+    writeFileSync(f.off, new Date().toISOString() + "\n");
+    log(`${hb.agentId} was archived; the watcher ends`);
+    return "off";
+  }
+  const status = info ? String(info.Status || info.status || "").toLowerCase() : "missing";
+  const was = seen.coordinator || "";
+  seen.coordinator = status;
+  // Paseo can fail to answer for a moment: "missing" counts only on two checks in a row.
+  seen.missing = status === "missing" ? (seen.missing || 0) + 1 : 0;
+  const asking = Boolean(info && (info.PendingPermissions || []).length > 0);
+  const late = Date.now() - Date.parse(hb.at || 0) > HEARTBEAT_LATE_MS;
+  const dead = status === "error" || seen.missing >= 2 || (status === "closed" && was === "running") || Boolean(seen.revived && status === "closed");
+  const hung = status === "running" && late && !asking;
+  if (!dead && !hung) {
+    if (status !== "missing") seen.revived = 0;
+    return "fine";
+  }
+  if (!seen.revived && info) {
+    if (status === "running") paseo(["stop", hb.agentId], env);
+    const respawn = existsSync(f.respawn) ? readFileSync(f.respawn, "utf8") : "";
+    const told = send(hb.agentId, `Watcher: you ${hung ? "showed no sign of life for over 20 minutes while working, so your turn was stopped" : "were cut off while working"}. Nothing else changed. Go on from the project memory and your list of threads.${respawn ? `\n\n${respawn.split("\n")[2] || ""}` : ""}`, dir, env);
+    if (told) {
+      seen.revived = Date.now();
+      writeFileSync(f.heartbeat, JSON.stringify({ ...hb, at: new Date().toISOString() }, null, 2) + "\n");
+      log(`${hb.agentId} was ${hung ? "hung" : `dead (${status})`}; told it to go on`);
+      return "revived";
+    }
+  }
+  log(`${hb.agentId} is ${hung ? "hung" : `dead (${status})`}${seen.revived ? " again" : ""}; replacing it`);
+  replace({ dir, kind: "coordinator", hb, info, env, log, config });
+  seen.revived = 0;
+  seen.missing = 0;
+  seen.coordinator = "";
+  return "replaced";
+}
+
+// The chats the coordinator started. One that stopped tells the coordinator itself (Paseo's Memory
+// plugin sends that message when its turn ends). What is left for the Watcher is a chat that died
+// without a turn ending: it errored, or Paseo no longer knows it.
+function checkThreads({ dir, hb, seen, env, tell }) {
+  const repo = readJson(path.join(dir, "job.json"))?.repo;
+  if (!shortterm || !repo) return;
+  const gone = seen.threadsGone || {};
+  seen.threadsGone = {};
+  for (const t of shortterm.load(repo, env).st.threads) {
+    if (!t.agentId || t.agentId === "starting" || t.agentId === hb.agentId) continue;
+    const info = inspect(t.agentId, env);
+    const status = info ? String(info.Status || info.status || "").toLowerCase() : "missing";
+    if (status !== "error" && status !== "missing") continue;
+    seen.threadsGone[t.agentId] = (gone[t.agentId] || 0) + 1;
+    const key = `thread-${t.agentId}-${status}`;
+    if (seen.told[key] || (status === "missing" && seen.threadsGone[t.agentId] < 2)) continue;
+    tell(`Watcher: thread ${t.id} ("${t.title}") ${status === "error" ? "stopped with an error" : "is gone from Paseo"} before it finished. Read where it got to (thread last), then decide: send it a message to go on, or start it again.`);
+    seen.told[key] = true;
+  }
+}
+
 // A runner launched it (the Arbiter Loop's Orchestrator): that runner restarts it. Otherwise a new
 // Paseo agent with the same model takes over, and the old one is stopped first so two never work
 // on one job.
@@ -273,9 +355,21 @@ function replace({ dir, kind, hb, info, env, log, config }) {
     const spec = resolveRole(config.orchestration.orchestrator, config.models || {}, "orchestration.orchestrator", errors);
     if (spec) info = { Provider: spec.paseoProvider || spec.family, Model: spec.model, Thinking: spec.effort, Name: "Orchestrator", Cwd: dir };
   }
+  // A coordinator takes the model on the Coordinator card, like the one it replaces did.
+  const extra = [];
+  if (kind === "coordinator") {
+    const spec = config.coordinator?.coordinator;
+    const repo = readJson(path.join(dir, "job.json"))?.repo;
+    if (spec) info = { ...(info || {}), Model: spec.model, Thinking: spec.effort || "auto", Provider: chat ? chat.paseoProvider(spec, env) : spec.paseoProvider || spec.family, Mode: chat ? chat.paseoMode(spec, "coordinator") : info?.Mode, Name: info?.Name || `Coordinator: ${path.basename(repo || dir)}`, Cwd: repo || info?.Cwd };
+    if (repo) extra.push("--label", `arbiter-coordinator=${path.basename(repo)}`);
+    if (info?.Mode) extra.push("--mode", String(info.Mode));
+    // Started on its own, not as a chat of the coordinator it replaces.
+    env = { ...env };
+    delete env.PASEO_AGENT_ID;
+  }
   if (!info) return log("cannot replace it: Paseo no longer knows its model, so the job waits for the user");
   paseo(["stop", hb.agentId], env);
-  const respawn = existsSync(f.respawn) ? readFileSync(f.respawn, "utf8") : `The previous ${kind === "orchestration" ? "Orchestrator" : "Arbiter"} of the job in ${dir} stopped responding. You take over: read the job folder, run the runner's status command, and continue from there.`;
+  const respawn = existsSync(f.respawn) ? readFileSync(f.respawn, "utf8") : `The previous ${kind === "orchestration" ? "Orchestrator" : kind === "coordinator" ? "coordinator" : "Arbiter"} of the job in ${dir} stopped responding. You take over: read the job folder, run the runner's status command, and continue from there.`;
   const promptFile = path.join(dir, "watcher", `respawn-${Date.now()}.md`);
   writeFileSync(promptFile, respawn);
   const provider = String(info.Provider || info.provider || "");
@@ -283,6 +377,7 @@ function replace({ dir, kind, hb, info, env, log, config }) {
   const args = ["run", "--json", "--no-wait", "--provider", model && model !== "-" ? `${provider}/${model}` : provider, "--cwd", String(info.Cwd || info.cwd || dir), "--title", `${String(info.Name || info.title || (kind === "orchestration" ? "Orchestrator" : "Arbiter")).replace(/( \(replaced\))+$/, "")} (replaced)`];
   const thinking = info.Thinking || info.thinking;
   if (thinking && thinking !== "auto") args.push("--thinking", String(thinking));
+  args.push(...extra);
   args.push(`Read ${promptFile} and do exactly what it says.`);
   const r = paseo(args, env);
   const id = (/"agentId"\s*:\s*"([^"]+)"/.exec(r.stdout || "") || [])[1];
@@ -302,7 +397,7 @@ async function main() {
   const dir = opt("dir") && path.resolve(opt("dir"));
   const kind = opt("kind");
   if (!dir || !KINDS.includes(kind)) {
-    process.stderr.write("usage: node watcher.mjs --dir <job folder> --kind committee|orchestration\n");
+    process.stderr.write(`usage: node watcher.mjs --dir <job folder> --kind ${KINDS.join("|")}\n`);
     process.exit(2);
   }
   const f = files(dir);

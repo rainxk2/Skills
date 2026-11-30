@@ -49,6 +49,7 @@ function checkAgent(spec, where, errors) {
 // reasoning and Fast ({ "use": "sol", "effort": "medium", "fast": false }), so two roles on one model
 // can differ; or a whole model written inline. Returns the model for the role, or null.
 export const PERMISSIONS = ["read-only", "edit", "full", "auto"];
+export const COORDINATOR_ROLES = ["coordinator", "thread", "arbiter"];
 
 export function resolveRole(ref, models, where, errors) {
   if (typeof ref === "string" || (ref && typeof ref === "object" && typeof ref.use === "string")) {
@@ -138,6 +139,21 @@ export function loadConfig(env = process.env) {
     config.writer = pick(config.writer, "writer");
     roles.push([config.writer, "writer", writerNamed]);
   } else config.writer = null;
+  // The coordinator's own model, the model of the normal chats it starts (its threads) and of the
+  // Arbiter chats it starts for a Committee or an Arbiter Loop. All optional here: nothing is filled
+  // in, and the coordinator commands say which card to set when one is missing.
+  const coord = config.coordinator && typeof config.coordinator === "object" && !Array.isArray(config.coordinator) ? config.coordinator : {};
+  config.coordinator = {};
+  for (const key of COORDINATOR_ROLES) {
+    const ref = coord[key];
+    if (ref === undefined || ref === null || ref === "") {
+      config.coordinator[key] = null;
+      continue;
+    }
+    const named = typeof ref === "string";
+    config.coordinator[key] = pick(ref, `coordinator.${key}`);
+    roles.push([config.coordinator[key], `coordinator.${key}`, named]);
+  }
   if (!["english", "korean"].includes(config.reportLanguage)) errors.push('reportLanguage must be "english" or "korean"');
   if (typeof config.humanizerSkill !== "string" || (config.humanizerSkill && !/^[\w:.-]+$/.test(config.humanizerSkill))) errors.push("humanizerSkill must be empty or a skill name (letters, digits, _ : . -)");
   if (config.launcher === "paseo") {

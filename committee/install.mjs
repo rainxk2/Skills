@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Installs the committee, orchestration and arbiter-loop skills for Claude and Codex, and seeds the
-// config.
+// Installs the committee, orchestration, arbiter-loop, project-memory and coordinator skills for
+// Claude and Codex, and seeds the config.
 //
 //   node install.mjs                 copy the skills, create ~/.committee/config.json if missing
 //   node install.mjs --check         change nothing; report what is installed and what is missing
@@ -26,7 +26,9 @@ if (existsSync(path.join(here, "..", "orchestration", "orchestrate.mjs"))) sourc
 if (sources.orchestration && existsSync(path.join(here, "..", "arbiter-loop", "loop.mjs"))) sources["arbiter-loop"] = path.join(here, "..", "arbiter-loop");
 // Every runner reads the project memory through it, so it always comes along.
 if (existsSync(path.join(here, "..", "project-memory", "memory.mjs"))) sources["project-memory"] = path.join(here, "..", "project-memory");
-const marker = { committee: "committee.mjs", orchestration: "orchestrate.mjs", "arbiter-loop": "loop.mjs", "project-memory": "memory.mjs" };
+// The coordinator keeps the project memory and starts chats with the committee's launcher.
+if (sources["project-memory"] && existsSync(path.join(here, "..", "coordinator", "coordinator.mjs"))) sources.coordinator = path.join(here, "..", "coordinator");
+const marker = { committee: "committee.mjs", orchestration: "orchestrate.mjs", "arbiter-loop": "loop.mjs", "project-memory": "memory.mjs", coordinator: "coordinator.mjs" };
 const { loadOrchestration } = sources.orchestration ? await import(pathToFileURL(path.join(sources.orchestration, "lib", "config.mjs")).href) : {};
 const { loadLoop } = sources["arbiter-loop"] ? await import(pathToFileURL(path.join(sources["arbiter-loop"], "loop.mjs")).href) : {};
 const check = process.argv.includes("--check");
