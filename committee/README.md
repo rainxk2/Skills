@@ -118,7 +118,9 @@ the agent restarts as for any crash. The code is `lib/reset.mjs`.
    "ruled out" with no "how". A fresh checker then checks each new note
    against the repository, quoting the lines it used; the runner confirms the quotes exist and
    writes `- Check: verified` or `- Check: failed` under the note. Verified notes keep their mark
-   in later rounds.
+   in later rounds. A checker that gives no answer (it crashed, or could not open a shell) is
+   started again until it answers; a note it still did not answer is marked `not checked`, never
+   just failed. The report's status line counts every note: verified, failed and not checked.
 4. **Reading.** The Arbiter reads both evidence files (never the handoffs) and looks for real
    disagreement: one member saying X and the other not-X.
 5. **Later rounds.** Each round has two new members. The document quotes each side word for word

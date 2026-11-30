@@ -330,6 +330,33 @@ async function runMember(ctx, seat) {
 
 // The handoff check: free citation checks first, then a fresh checker from the other family looks
 // at this round's new notes only. Notes carried forward unchanged keep their earlier mark.
+// What a note shows when its checker never answered, so it is not mistaken for a note found wrong.
+const NOT_CHECKED = "not checked: the checker gave no answer for this note";
+
+// Every handoff note of the judgement, by what its check found. The report shows it, so a reader
+// sees how much of the members' work, their own reasoning included, another model confirmed.
+function handoffCounts(dir) {
+  const out = { total: 0, verified: 0, failed: 0, unchecked: 0 };
+  for (const entry of readdirSync(dir)) {
+    const m = /^round-(\d+)$/.exec(entry);
+    if (!m) continue;
+    for (const seat of SEATS) {
+      const text = readIfExists(handoffPath(dir, Number(m[1]), seat));
+      if (!text) continue;
+      for (const item of parseHandoff(text).items) {
+        out.total += 1;
+        if (!item.check) continue;
+        if (item.check.startsWith("verified")) out.verified += 1;
+        else if (item.check.includes(NOT_CHECKED) || item.check.includes("the checker gave no answer")) out.unchecked += 1;
+        else out.failed += 1;
+      }
+    }
+  }
+  return out;
+}
+
+const countsLine = (c) => `${c.verified} of ${c.total} verified, ${c.failed} failed, ${c.unchecked} not checked`;
+
 async function checkHandoff(ctx, seat) {
   const { dir, run, cfg, n } = ctx;
   const file = handoffPath(dir, n, seat);
@@ -340,6 +367,7 @@ async function checkHandoff(ctx, seat) {
   const marks = new Map(prevText ? parseHandoff(prevText).items.filter((i) => i.check).map((i) => [i.key, i.check]) : []);
   const fresh = [];
   let failed = 0;
+  let unchecked = 0;
   const research = isResearch(run);
   const ledger = research ? readLedger(ledgerPath(dir)) : [];
   for (const item of handoff.items) {
@@ -355,7 +383,9 @@ async function checkHandoff(ctx, seat) {
   if (fresh.length) {
     const answerPath = path.join(seatDir(dir, n, seat), "check.json");
     let reply = null;
-    for (let attempt = 0; attempt < 2 && !reply && !stopped(dir, run); attempt += 1) {
+    // A checker that gives no answer (it crashed, or could not open a shell) is started again until
+    // it answers: a crash never ends the judgement, and an unchecked note must not pass as failed.
+    for (let attempt = 0; !reply && !stopped(dir, run); attempt += 1) {
       rmSync(answerPath, { force: true });
       await runAgent(cfg.checker, {
         launcher: cfg.launcher,
@@ -380,7 +410,7 @@ async function checkHandoff(ctx, seat) {
     fresh.forEach((item, i) => {
       const a = (reply || []).find((x) => Number(x.n) === i + 1);
       const reason = norm((a && a.reason) || "").slice(0, 300);
-      if (!a || !["verified", "failed"].includes(a.result)) item.check = `failed R${n}: the checker gave no answer for this note`;
+      if (!a || !["verified", "failed"].includes(a.result)) item.check = `failed R${n}: ${NOT_CHECKED}`;
       else if (a.result === "failed") item.check = `failed R${n}: ${reason || "the checker found it wrong"}`;
       else {
         const real = (a.quotes || []).some((q) => {
@@ -390,10 +420,11 @@ async function checkHandoff(ctx, seat) {
         item.check = real ? `verified R${n}: ${reason}` : `failed R${n}: the checker's quotes were not found in the files it named`;
       }
       if (item.check.startsWith("failed")) failed += 1;
+      if (item.check.includes(NOT_CHECKED)) unchecked += 1;
     });
   }
   writeFileSync(file, renderHandoff(handoff));
-  return { failed, missing: !handoff.items.length };
+  return { failed, unchecked, missing: !handoff.items.length };
 }
 
 async function cmdRound() {
@@ -455,7 +486,8 @@ async function cmdRound() {
     const after = repoChanges(run.repo);
     const lines = [`Round ${n}${bonus ? " (the extra round after the evidence run)" : limit ? ` of ${limit}` : ""}: both members finished.`];
     const failed = checks.c1.failed + checks.c2.failed;
-    lines.push(`Handoff check: ${failed} ${failed === 1 ? "note" : "notes"} failed (C1 ${checks.c1.failed}, C2 ${checks.c2.failed}).${SEATS.filter((s) => checks[s].missing).map((s) => ` ${s.toUpperCase()} wrote no handoff notes.`).join("")}`);
+    const unchecked = checks.c1.unchecked + checks.c2.unchecked;
+    lines.push(`Handoff check: ${failed} ${failed === 1 ? "note" : "notes"} failed (C1 ${checks.c1.failed}, C2 ${checks.c2.failed}).${unchecked ? ` ${unchecked} of them were never checked: the checker gave no answer. Say so to the user.` : ""}${SEATS.filter((s) => checks[s].missing).map((s) => ` ${s.toUpperCase()} wrote no handoff notes.`).join("")}`);
     if (isResearch(run)) lines.push(...attemptLines(dir, n));
     if (before !== null && after !== before) lines.push(`Warning: the repository changed during this round. Members must not edit it. git status now shows:\n${after}`);
     const files = SEATS.map((s) => path.relative(dir, evidencePath(dir, n, s))).join(" and ");
@@ -590,6 +622,11 @@ async function cmdFinish() {
       const summary = Object.entries(auditCounts(results)).map(([k, v]) => `${v} ${k.toLowerCase()}`).join(", ");
       fields.audit = summary;
       lines.push(`Audit: ${summary}.`);
+      const counts = handoffCounts(dir);
+      if (counts.total) {
+        fields.checks = countsLine(counts);
+        lines.push(`Handoff checks: ${fields.checks}.${counts.unchecked ? " Tell the user that these notes, the members' own reasoning among them, were never checked by another model." : ""}`);
+      }
       if (plan) {
         fields.plan = `${plan.build.length} to build, ${plan.waiting.length + plan.held.length} waiting on the user`;
         lines.push(...extra.filter(Boolean));

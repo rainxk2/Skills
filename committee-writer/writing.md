@@ -27,6 +27,9 @@ The Arbiter's report is the only source. Its claims were audited; yours are not.
 - Never make a result sound stronger or weaker. A target reached only after looking at the test
   photos says so. A claim the audit marked "Partly supported" stays partly supported.
 - Keep every image link exactly as it is (`![...](figures/comparison.png)`).
+- Say in the summary, in plain words, how much was checked: the audit counts and the handoff-check
+  counts from the status line under the title. If any notes were not checked, say that this part
+  of the team's work, its own reasoning included, was not confirmed by a second model.
 
 ## The shape
 
