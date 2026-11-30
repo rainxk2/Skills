@@ -155,6 +155,13 @@ export function loadConfig(env = process.env) {
     // Always a Paseo chat, where Fast works whatever launcher the runners use.
     roles.push([config.coordinator[key], `coordinator.${key}`, named, true]);
   }
+  // The coordinator's Watcher is optional, like the other two: without one no thread is checked
+  // for hangs, but the coordinator itself and threads that died are still watched.
+  if (coord.watcher !== undefined && coord.watcher !== null && coord.watcher !== "") {
+    const named = typeof coord.watcher === "string";
+    config.coordinator.watcher = pick(coord.watcher, "coordinator.watcher");
+    roles.push([config.coordinator.watcher, "coordinator.watcher", named]);
+  } else config.coordinator.watcher = null;
   if (!["english", "korean"].includes(config.reportLanguage)) errors.push('reportLanguage must be "english" or "korean"');
   if (typeof config.humanizerSkill !== "string" || (config.humanizerSkill && !/^[\w:.-]+$/.test(config.humanizerSkill))) errors.push("humanizerSkill must be empty or a skill name (letters, digits, _ : . -)");
   if (config.launcher === "paseo") {

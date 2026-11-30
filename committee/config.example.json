@@ -45,6 +45,7 @@
   "coordinator": {
     "coordinator": null,
     "thread": null,
-    "arbiter": null
+    "arbiter": null,
+    "watcher": null
   }
 }

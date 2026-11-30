@@ -114,6 +114,10 @@ marked as his: write `Andy says: "<his words>"` to a file, send it with `thread 
 **When the Watcher says a thread died**, read where it got to with `thread last`. Send it a message
 to go on, or start the work again as a new thread and drop the dead one. Never leave it.
 
+**When the Watcher says a thread looks hung**, read where it got to with `thread last`. If it is in
+the middle of a long step (a build, a test run), leave it. If it is stuck, send it a message with
+`thread say`; if that does not help, start the work again as a new thread and drop the stuck one.
+
 ## 5. The project memory (long-term)
 
 The project memory is the repo's `memory.md`. Every agent reads it; you are one of the three that

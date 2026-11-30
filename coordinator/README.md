@@ -14,9 +14,12 @@ Paseo (the `memory-plugin` in Paseo-Arbiter), which also lists the chats the coo
   memory) holds its threads and what is waiting on Andy.
 - It can write other files for agents into the `notes` folder beside the memory.
 - The models come from the Coordinator tab of the Arbiter panel: the Coordinator card, the Thread
-  card and the Arbiter card. Every chat it starts is a Paseo chat, started with the `paseo` CLI.
+  card, the Arbiter card and the Watcher card. Every chat it starts is a Paseo chat, started with
+  the `paseo` CLI.
 - Paseo's Memory plugin tells the coordinator when a chat it started stops. The Watcher restarts a
   coordinator that died or hung, and tells it about a thread that died without stopping properly.
+  With a model on the Watcher card it also reads the latest output of every thread that is still
+  working, every 5 minutes, and tells the coordinator when one looks hung.
 
 Installed together with the committee (`node committee/install.mjs`). [SKILL.md](SKILL.md) is what
 the coordinator follows; `node coordinator.mjs --help` lists the commands.

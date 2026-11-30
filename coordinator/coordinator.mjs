@@ -33,7 +33,7 @@ const SKILL = path.join(HERE, "SKILL.md");
 const MEMORY = path.resolve(HERE, "..", "project-memory", "memory.mjs");
 const skillOf = (name) => path.resolve(HERE, "..", name, "SKILL.md");
 
-const CARD = { coordinator: "Coordinator", thread: "Thread", arbiter: "Arbiter" };
+const CARD = { coordinator: "Coordinator", thread: "Thread", arbiter: "Arbiter", watcher: "Watcher" };
 
 // ---- arguments ----------------------------------------------------------------------------------
 
@@ -263,9 +263,9 @@ try {
     say(`Short-term memory: ${file}`);
     say("");
     say("Models (Arbiter panel, Coordinator tab):");
-    for (const role of ["coordinator", "thread", "arbiter"]) {
+    for (const role of ["coordinator", "thread", "arbiter", "watcher"]) {
       const s = config.coordinator?.[role];
-      say(`  ${CARD[role]}: ${s ? `${s.name || s.model}${s.effort ? `, ${s.effort}` : ""}` : "not set"}`);
+      say(`  ${CARD[role]}: ${s ? `${s.name || s.model}${s.effort ? `, ${s.effort}` : ""}` : role === "watcher" ? "not set (no thread is checked for hangs)" : "not set"}`);
     }
     say("");
     say("Threads:");
