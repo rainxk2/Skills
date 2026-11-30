@@ -7,6 +7,7 @@
 //   node coordinator.mjs thread start  --repo <repo> --title "..." --brief <file>
 //   node coordinator.mjs thread last   --repo <repo> --id T1 [--lines 40]
 //   node coordinator.mjs thread say    --repo <repo> --id T1 --from <file>
+//   node coordinator.mjs thread answer --repo <repo> --id T1 --from <file> [--waiting Q1]
 //   node coordinator.mjs thread note   --repo <repo> --id T1 --text "where it stands"
 //   node coordinator.mjs thread drop   --repo <repo> --id T1
 //   node coordinator.mjs run committee|loop|orchestration --repo <repo> --title "..." --brief <file>
@@ -115,6 +116,26 @@ function send(id, text, dir, now = false) {
   const r = paseo(["send", id, "--prompt-file", file, "--no-wait", ...(now ? ["--behavior", "steer"] : [])]);
   rmSync(file, { force: true });
   if (r.status !== 0) fail(`Paseo did not take the message: ${(r.stderr || r.stdout || "").trim().slice(0, 300)}`);
+}
+
+// The question cards a chat shows Andy in Paseo (Codex asks async or in the turn, Claude with
+// AskUserQuestion). When Andy answers in the coordinator chat instead, the card would stay until he
+// dismissed it by hand, so his answer closes it first. The card's own answer form needs JSON, which
+// cmd.exe cannot pass safely, so it is closed with a fixed note and his words follow as a message.
+const QUESTION_TOOLS = new Set(["request_user_input_async", "request_user_input", "AskUserQuestion"]);
+const CLOSED_NOTE = "Andy answered this in the coordinator chat. His answer follows as a message.";
+
+function closeQuestions(agentId) {
+  const r = paseo(["permit", "ls", "--json"]);
+  if (r.status !== 0) return 0;
+  let list;
+  try {
+    list = JSON.parse(r.stdout);
+  } catch {
+    return 0;
+  }
+  const open = (Array.isArray(list) ? list : [list]).filter((p) => p?.agentId === agentId && QUESTION_TOOLS.has(p.name));
+  return open.filter((p) => paseo(["permit", "deny", agentId, p.id, "--message", CLOSED_NOTE]).status === 0).length;
 }
 
 const safe = (t) => String(t || "").replace(/["%!^\r\n]/g, " ").replace(/\s+/g, " ").trim();
@@ -322,6 +343,16 @@ try {
     const t = findThread(load(repo).st, need("id", "<T1>"));
     send(t.agentId, textOf(), path.join(dir, "outbox"), true);
     say(`sent to ${t.id}.`);
+  } else if (cmd === "thread" && sub === "answer") {
+    // Andy's answer to what a thread asked him: it closes the thread's question cards, then goes
+    // to the thread as a message, and ends the waiting line when one is named.
+    beat();
+    const t = findThread(load(repo).st, need("id", "<T1>"));
+    const text = textOf();
+    const closed = closeQuestions(t.agentId);
+    send(t.agentId, text, path.join(dir, "outbox"), true);
+    if (typeof flags.waiting === "string") await update(repo, (st) => endWaiting(st, flags.waiting));
+    say(`sent Andy's answer to ${t.id}${closed ? ` and closed ${closed} question card${closed > 1 ? "s" : ""} in its chat` : ""}${typeof flags.waiting === "string" ? `; ${flags.waiting} is done` : ""}.`);
   } else if (cmd === "thread" && sub === "note") {
     beat();
     const id = need("id", "<T1>");
