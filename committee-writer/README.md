@@ -15,18 +15,17 @@ The rules are in [writing.md](writing.md). Two ways use them:
 
 1. **At the end of every research judgement.** The committee's Writer seat follows them (`finish`),
    and the Arbiter checks that no fact changed.
-2. **On its own**, on a finished folder, when the user asks for the report again:
+2. **On its own**, on a finished folder, when the user asks for the report again. The runner starts
+   the same Writer model the Arbiter panel sets (Committee tab, Writer card):
 
    ```text
-   node writer.mjs prepare <folder> [--language korean|english]
-   (write writer/report.ko.md or writer/report.en.md)
-   node writer.mjs build <folder>
+   node writer.mjs run <folder> [--language korean|english] [--feedback <file>]
    ```
 
    `<folder>` is a delivered `research-NNN-<title>/` folder or a judgement folder. Nothing in it is
    changed: the Arbiter's report, the draft and `report.docx` / `report.pdf` go to `<folder>/writer/`.
-   `build` refuses a draft that lost a number or a figure, or that names a file on this computer
-   (the evidence says in words where each claim comes from).
+   A draft that lost a number or a figure, or that names a file on this computer, gets one retry
+   and is otherwise not built. `--feedback` lists facts the last draft changed, for the Writer to fix.
 
 It is installed with the committee (`node committee/install.mjs`) and imports the committee's
 fact check and converter, so the two are always side by side.

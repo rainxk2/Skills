@@ -1,24 +1,26 @@
 #!/usr/bin/env node
 // committee-writer on its own: rewrites a finished research report for a reader outside the work,
-// from the Arbiter's audited report, and makes the Word and PDF files.
+// from the Arbiter's audited report, and makes the Word and PDF files. The report is written by the
+// Writer model chosen in the Arbiter panel, the same seat the committee uses at the end of research.
 //
-//   node writer.mjs prepare <folder> [--language korean|english]
-//   node writer.mjs build <folder>
+//   node writer.mjs run <folder> [--language korean|english] [--feedback <file>]
 //
 // <folder> is a judgement folder (with verdict.md) or a delivered research-NNN-... folder (with
 // work/rounds/verdict.md). Nothing already in it is changed: everything goes to <folder>/writer/.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// --feedback names a file listing facts the last draft changed; the Writer fixes exactly those.
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const committee = path.join(here, "..", "committee", "lib");
 const load = (name) => import(pathToFileURL(path.join(committee, name)).href);
-const { parseVerdict, readIfExists } = await load("checks.mjs");
+const { parseVerdict } = await load("checks.mjs");
 const { convert, factCheck, findBrowser, findPandoc, shippable } = await load("research.mjs");
 const { loadConfig } = await load("config.mjs");
+const { runAgent } = await load("launch.mjs");
+const { writerPrompt } = await load("prompts.mjs");
 
-export const rulesPath = path.join(here, "writing.md");
 const say = (line) => process.stdout.write(`${line}\n`);
 
 function fail(lines) {
@@ -29,7 +31,7 @@ function fail(lines) {
 function paths(folder, language) {
   const out = path.join(folder, "writer");
   const lang = language === "korean" ? "ko" : "en";
-  return { out, source: path.join(out, "source.md"), draft: path.join(out, `report.${lang}.md`), state: path.join(out, "writer.json"), figures: path.join(folder, "figures") };
+  return { out, source: path.join(out, "source.md"), draft: path.join(out, `report.${lang}.md`), figures: path.join(folder, "figures"), agents: path.join(out, "agents") };
 }
 
 // The Arbiter's report: the one handed to the Writer if there is one, else the verdict as it ships.
@@ -42,41 +44,56 @@ function arbiterReport(folder) {
   return shippable(fields, body);
 }
 
-function prepare(folder, language) {
+async function run(folder, language, feedback) {
   const source = arbiterReport(folder);
   if (!source) fail([`No Arbiter report in ${folder}: expected writing/source.md, verdict.md or work/rounds/verdict.md.`]);
   const cfg = loadConfig();
-  const lang = language || (cfg.ok ? cfg.config.reportLanguage : null) || "english";
+  if (!cfg.ok) fail(["The committee config could not be read:", ...cfg.errors.map((e) => `- ${e}`)]);
+  const c = cfg.config;
+  if (!c.writer) fail(["No Writer model is set.", "next: ask the user to choose one in the Arbiter panel (Committee tab, Writer card), then run this again."]);
+  const lang = language || c.reportLanguage || "english";
   if (!["english", "korean"].includes(lang)) fail([`--language must be korean or english, not ${lang}.`]);
   const p = paths(folder, lang);
   mkdirSync(p.out, { recursive: true });
   writeFileSync(p.source, source);
-  writeFileSync(p.state, JSON.stringify({ language: lang }, null, 2));
-  const humanizer = cfg.ok ? cfg.config.humanizerSkill : "";
-  say(`Arbiter's report: ${p.source}`);
-  say(`Rules: ${rulesPath}`);
-  say(`Figures (image links like figures/comparison.png point here): ${p.figures}`);
-  say(`Language: ${lang}${lang === "korean" && humanizer ? ` (word it with the ${humanizer} skill)` : ""}`);
-  say(`next: read the rules, then write the report to ${p.draft}, then run: node ${path.join(here, "writer.mjs")} build "${folder}"`);
-}
-
-function build(folder) {
-  const state = JSON.parse(readIfExists(path.join(folder, "writer", "writer.json")) || "null");
-  if (!state) fail([`Run prepare first: node ${path.join(here, "writer.mjs")} prepare "${folder}"`]);
-  const p = paths(folder, state.language);
-  const problems = factCheck(readFileSync(p.source, "utf8"), readIfExists(p.draft), path.basename(p.draft), { citations: false });
-  if (problems.length) fail(["The draft cannot be built yet:", ...problems.map((x) => `- ${x}`), "next: fix the draft (every number and figure of the Arbiter's report stays, and no file on this computer is named), then build again."]);
+  const feedbackPath = feedback ? path.resolve(feedback) : null;
+  if (feedbackPath && !existsSync(feedbackPath)) fail([`No feedback file at ${feedbackPath}.`]);
+  say(`Writer: ${c.writer.model || "the panel's Writer"} (${lang}). This can take a while.`);
+  // One draft, and one more if the runner's check (numbers, figures, no local files) fails.
+  let problems = [];
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt === 0 && !feedbackPath) rmSync(p.draft, { force: true });
+    await runAgent(c.writer, {
+      launcher: c.launcher,
+      name: `writer-${Date.now()}-${attempt}`,
+      permission: "full",
+      title: "Committee writer",
+      label: "writer",
+      cwd: p.out,
+      addDirs: [folder],
+      profile: "writer",
+      registry: p.agents,
+      prompt: writerPrompt({ sourcePath: p.source, draftPath: p.draft, language: lang, feedbackPath: attempt === 0 ? feedbackPath : null, problems, humanizerSkill: c.humanizerSkill, figuresDir: p.figures }),
+      timeoutMs: null,
+    });
+    problems = factCheck(source, existsSync(p.draft) ? readFileSync(p.draft, "utf8") : null, path.basename(p.draft), { citations: false });
+    if (!problems.length) break;
+  }
+  if (problems.length) fail([`The Writer's draft (${p.draft}) still fails the check:`, ...problems.map((x) => `- ${x}`), "No Word or PDF file was made."]);
   const made = convert(p.draft, { pandoc: findPandoc(), browser: findBrowser(), resourcePath: folder, outBase: path.join(p.out, "report") });
+  say(`Arbiter's report: ${p.source}`);
+  say(`Draft: ${p.draft}`);
   for (const f of made.files) say(`made ${f}`);
   if (made.problems.length) fail(["Problems:", ...made.problems.map((x) => `- ${x}`)]);
+  say("next: compare the draft with the Arbiter's report. If a fact changed meaning, list each change in a file and run again with --feedback <file>. Otherwise tell the user where the Word and PDF files are.");
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [cmd, folderArg] = process.argv.slice(2);
-  const i = process.argv.indexOf("--language");
-  const language = i > 0 ? process.argv[i + 1] : null;
-  if (!folderArg || !["prepare", "build"].includes(cmd)) fail(["usage: node writer.mjs prepare <folder> [--language korean|english] | build <folder>"]);
-  const folder = path.resolve(folderArg);
-  if (cmd === "prepare") prepare(folder, language);
-  else build(folder);
+  const opt = (name) => {
+    const i = process.argv.indexOf(name);
+    return i > 0 ? process.argv[i + 1] : null;
+  };
+  if (cmd !== "run" || !folderArg) fail(["usage: node writer.mjs run <folder> [--language korean|english] [--feedback <file>]"]);
+  await run(path.resolve(folderArg), opt("--language"), opt("--feedback"));
 }
