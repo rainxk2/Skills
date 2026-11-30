@@ -297,7 +297,7 @@ function toFiles({ md, source, base, dir, name, run, browser, files, problems })
 
 // The report as it ships: no field block, and one summary line under the title instead.
 export function shippable(fields, body) {
-  const summary = [`Status: ${fields.status}`, fields.target ? `Target: ${fields.target}` : null, fields.rounds ? `Rounds: ${fields.rounds}` : null, fields.audit ? `Audit: ${fields.audit}` : null].filter(Boolean).join(" · ");
+  const summary = [`Status: ${fields.status}`, fields.target ? `Target: ${fields.target}` : null, fields.rounds ? `Rounds: ${fields.rounds}` : null, fields.audit ? `Audit: ${fields.audit}` : null, fields.checks ? `Handoff checks: ${fields.checks}` : null].filter(Boolean).join(" · ");
   const text = body.replace(/^\n+/, "");
   const title = /^#\s+.+\n/.exec(text);
   return title ? `${title[0]}\n> ${summary}\n${text.slice(title[0].length)}` : `> ${summary}\n\n${text}`;
