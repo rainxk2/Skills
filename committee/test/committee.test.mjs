@@ -387,6 +387,25 @@ test("installer keeps an older committee skill unless told to replace it", () =>
   assert.equal(r.status, 0, r.stdout);
 });
 
+test("installer removes retired skills and stale copies in ~/.agents/skills", () => {
+  const s = sandbox();
+  const stale = [
+    path.join(s.home, ".claude", "skills", "orchestration-role"),
+    path.join(s.home, ".codex", "skills", "committee-member"),
+    path.join(s.home, ".agents", "skills", "orchestration"),
+    path.join(s.home, ".agents", "skills", "committee"),
+  ];
+  const kept = path.join(s.home, ".agents", "skills", "something-else");
+  for (const dir of [...stale, kept]) write(path.join(dir, "SKILL.md"), "old");
+  let r = spawnSync(process.execPath, [installer, "--check"], { env: s.env, encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /stale/);
+  r = spawnSync(process.execPath, [installer], { env: s.env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stdout);
+  for (const dir of stale) assert.ok(!existsSync(dir), `${dir} removed`);
+  assert.ok(existsSync(kept), "other skills stay");
+});
+
 test("config: named models, Claude fast locked off, fast needs the cli launcher", () => {
   const s = sandbox();
   const cfgFile = path.join(s.env.COMMITTEE_HOME, "config.json");

@@ -29,6 +29,9 @@ skill left on the computer is ignored and a seat with its own `home` needs nothi
 - Older committee and orchestration skills (the ones with `spawn-round.mjs` and `run-role.mjs`) are
   kept unless you run `node install.mjs --replace-old`. The `arbiter-loop` skill still calls the
   old ones, so replace them only when you no longer need it.
+- Every run removes the retired `committee-member` and `orchestration-role` skills, and any copy of
+  these skills in `~/.agents/skills`. Codex reads that folder as well, and an old orchestration skill
+  there once ran instead of the current one, giving every task its own Paseo workspace.
 - Run the installer again after you pull changes.
 
 ## Use
