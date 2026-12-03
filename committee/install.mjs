@@ -7,6 +7,9 @@
 //   node install.mjs --replace-old   also replace older versions (committee without committee.mjs,
 //                                    orchestration without orchestrate.mjs, arbiter-loop without loop.mjs)
 //
+// Every run also removes retired skills (committee-member, orchestration-role) and any copy of these
+// skills in ~/.agents/skills, which Codex reads too.
+//
 // The skill goes to ~/.claude/skills and ~/.codex/skills, plus CLAUDE_CONFIG_DIR and CODEX_HOME. Only
 // the Arbiter needs it installed: members, checkers and auditors are told by the runner which files to
 // read, so a seat that runs from its own `home` needs nothing there.
@@ -66,6 +69,29 @@ function install(root) {
 }
 
 for (const root of homes()) install(root);
+
+// Skills these runners no longer use, and copies Codex would also load from its second skills folder
+// (~/.agents/skills). An old orchestration there once ran in place of the current one and gave every
+// task its own Paseo workspace, so these are removed, not kept.
+const RETIRED = ["committee-member", "orchestration-role"];
+function clearStale() {
+  const targets = homes().map((root) => ({ dir: path.join(root, "skills"), names: RETIRED }));
+  targets.push({ dir: path.join(homedir(), ".agents", "skills"), names: [...RETIRED, ...Object.keys(sources)] });
+  for (const { dir, names } of targets) {
+    for (const name of names) {
+      const to = path.join(dir, name);
+      if (!existsSync(to)) continue;
+      if (check) {
+        say(`stale   ${to}: run install.mjs to remove it`);
+        problems += 1;
+        continue;
+      }
+      rmSync(to, { recursive: true, force: true });
+      say(`removed ${to}`);
+    }
+  }
+}
+clearStale();
 
 const cfg = configPath();
 if (!existsSync(cfg)) {
