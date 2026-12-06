@@ -1,4 +1,4 @@
-// End-to-end tests of the runner with fake `claude` and `codex` executables. Run with:
+// End-to-end tests of the runner with fake `claude`, `codex` and `agy` executables. Run with:
 //   node --test committee/test/committee.test.mjs
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -26,7 +26,7 @@ function sandbox(configChanges = {}) {
   git("init", "-q");
   git("-c", "user.email=t@t", "-c", "user.name=t", "add", ".");
   git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
-  for (const fam of ["claude", "codex"]) {
+  for (const fam of ["claude", "codex", "gemini"]) {
     const file = path.join(bin, fam);
     writeFileSync(file, `#!/bin/sh\nexec node "${path.join(here, "fake-agent.mjs")}" ${fam} "$@"\n`);
     chmodSync(file, 0o755);
@@ -41,6 +41,7 @@ function sandbox(configChanges = {}) {
     COMMITTEE_JUDGEMENTS: path.join(root, "judgements"),
     COMMITTEE_CLAUDE_BIN: path.join(bin, "claude"),
     COMMITTEE_CODEX_BIN: path.join(bin, "codex"),
+    COMMITTEE_GEMINI_BIN: path.join(bin, "gemini"),
     FAKE_LOG: path.join(root, "calls.jsonl"),
     FAKE_SCENARIO: path.join(root, "scenario.json"),
     FAKE_REPO: repo,
@@ -369,6 +370,30 @@ test("a needs-build test is built and reviewed through Orchestration on a kept b
   assert.ok(!existsSync(path.join(dir, "evidence-run", "build")));
   const roles = s.calls().map((c) => c.role);
   assert.ok(roles.includes("orchestration implementer") && roles.filter((x) => x === "orchestration reviewer").length === 2);
+});
+
+test("a Gemini seat runs agy with its prompt in a file", () => {
+  const s = sandbox({ seats: { c1: "opus", c2: { use: "carbon", effort: "medium" } } });
+  const dir = start(s);
+  const r1 = s.run("round", "--dir", dir, "--round", "1");
+  assert.equal(r1.ok, true, r1.lines.join("\n"));
+  const gemini = s.calls().find((c) => c.family === "gemini" && c.role === "committee member");
+  assert.ok(gemini, "the C2 seat ran on agy");
+  assert.deepEqual(gemini.args.slice(0, 4), ["--model", "gemini-4-carbon", "--effort", "medium"]);
+  assert.ok(!gemini.args.includes("--dangerously-skip-permissions"), "a read-only seat runs in agy's default mode");
+  const file = /^-p=Your working folder is .*\. Read (.*) and do exactly what it says\.$/.exec(gemini.args.at(-1))?.[1];
+  assert.ok(file, "the prompt is passed as a file");
+  assert.equal(existsSync(file), false, "the prompt file is removed when the agent ends");
+});
+
+test("a Gemini model takes only its own reasoning levels and no home", () => {
+  const example = JSON.parse(read(here, "..", "config.example.json"));
+  const s = sandbox({ seats: { c1: { use: "carbon", effort: "xhigh" }, c2: "astra" }, models: { ...example.models, g2: { family: "gemini", model: "gemini-4-neon", home: "~/.g2" } } });
+  const r = s.run("new", "--repo", s.repo, "--arbiter", "gemini", "--title", "queue");
+  assert.equal(r.ok, false);
+  const text = r.lines.join("\n");
+  assert.match(text, /seats\.c1\.effort must be one of low, medium, high: carbon takes no other/);
+  assert.match(text, /models\.g2\.home is not available for Gemini models/);
 });
 
 test("installer keeps an older committee skill unless told to replace it", () => {

@@ -3,7 +3,7 @@
 // every other agent, runs every check that needs no model, opens and merges the PRs, and ends each
 // answer with one `next:` line.
 //
-//   node orchestrate.mjs new    --repo <path> --family claude|codex --title <text> [--base <branch>]
+//   node orchestrate.mjs new    --repo <path> --family claude|codex|gemini --title <text> [--base <branch>]
 //   node orchestrate.mjs build  --dir <run folder> [--retry T001,T002]
 //   node orchestrate.mjs finish --dir <run folder>
 //   node orchestrate.mjs wait   --dir <run folder>                  (keep waiting for a build that is still going)
@@ -148,7 +148,7 @@ function cmdNew() {
   // COMPAT(lead-flag): --lead was the old name of --family; remove after 2027-03-01.
   const family = opt("family") ?? opt("lead");
   if (!repo || !existsSync(repo) || !statSync(repo).isDirectory()) return answer(false, [`No folder at ${repo || "(none given)"}.`], "pass --repo with the repository to build in.");
-  if (!FAMILIES.includes(family)) return answer(false, ["--family must be claude or codex: the family of the model you are."], "run new again with --family claude or --family codex.");
+  if (!FAMILIES.includes(family)) return answer(false, ["--family must be claude, codex or gemini: the family of the model you are."], "run new again with --family claude, --family codex or --family gemini.");
   const top = git(repo, ["rev-parse", "--show-toplevel"]);
   if (!top.ok) return answer(false, [`${repo} is not a git repository.`], "pass --repo with a git repository.");
   const base = opt("base") || s.orch.baseBranch;

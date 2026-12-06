@@ -82,7 +82,8 @@ login. A role can also hold a model object directly instead of a name.
 
 Each model has:
 
-- `family`: `claude` or `codex`. `model`: the name the CLI takes with `--model` / `-m`.
+- `family`: `claude`, `codex` or `gemini` (run by the Antigravity CLI, `agy`). `model`: the name the CLI takes with `--model` / `-m`.
+- `efforts` (optional): the reasoning levels the model takes, when it takes fewer than all five. agy refuses any other, so set it for Gemini models (Gemini 4 Carbon: `low`, `medium`, `high`). A Gemini model has no `fast` and no `home`.
 - `effort`: `low`, `medium`, `high`, `xhigh` or `max`. Left out, the CLI's default.
 - `fast`: Codex only. Turns on the Codex fast tier (`-c service_tier=fast`, with
   `features.fast_mode=true` so a user setting cannot quietly switch it off). Claude fast mode turns
@@ -310,7 +311,7 @@ machine-readable output.
 
 ```sh
 node committee.mjs mode                     # decision or research, from the panel's Research mode switch
-node committee.mjs new    --repo <path> --arbiter claude|codex [--title <text>] [--out <folder>]
+node committee.mjs new    --repo <path> --arbiter claude|codex|gemini [--title <text>] [--out <folder>]
 node committee.mjs round  --dir <judgement folder> --round N --improved yes|no   (research, from round 3)
 node committee.mjs round  --dir <judgement folder> [--round N]
 node committee.mjs finish --dir <judgement folder> [--revise | --approve]   (research: the Writer loop)

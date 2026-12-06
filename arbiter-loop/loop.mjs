@@ -67,7 +67,7 @@ export function loadLoop(env = process.env) {
     errors.push(`orchestration.orchestrator must name a model from models (${Object.keys(models).join(", ") || "none listed"}): the Orchestrator that runs each Orchestration`);
     loop.orchestrator = null;
   } else loop.orchestrator = resolveRole(ref, models, "orchestration.orchestrator", errors);
-  if (loop.orchestrator && !FAMILIES.includes(loop.orchestrator.family)) errors.push('orchestration.orchestrator must be a "claude" or "codex" model');
+  if (loop.orchestrator && !FAMILIES.includes(loop.orchestrator.family)) errors.push('orchestration.orchestrator must be a "claude", "codex" or "gemini" model');
   if (!Number.isInteger(loop.maxJudgements) || loop.maxJudgements < 1 || loop.maxJudgements > 10) errors.push("loop.maxJudgements must be a whole number from 1 to 10");
   if (errors.length) return { ok: false, file: loaded.file, errors };
   return { ok: true, file: loaded.file, config: loaded.config, loop };
@@ -161,7 +161,7 @@ function cmdNew() {
   const repo = opt("repo") && path.resolve(opt("repo"));
   const arbiter = opt("arbiter");
   if (!repo || !existsSync(repo) || !statSync(repo).isDirectory()) return answer(false, [`No folder at ${repo || "(none given)"}.`], "pass --repo with the repository the problem is about.");
-  if (!FAMILIES.includes(arbiter)) return answer(false, ["--arbiter must be claude or codex: the family of the model you are."], "run new again with --arbiter claude or --arbiter codex.");
+  if (!FAMILIES.includes(arbiter)) return answer(false, ["--arbiter must be claude, codex or gemini: the family of the model you are."], "run new again with --arbiter claude, --arbiter codex or --arbiter gemini.");
   const top = spawnSync("git", ["-C", repo, "rev-parse", "--show-toplevel"], { encoding: "utf8", windowsHide: true });
   if (top.status !== 0) return answer(false, [`${repo} is not a git repository, so Orchestration cannot build in it.`], "pass --repo with a git repository.");
   const title = opt("title") || path.basename(repo);

@@ -167,7 +167,7 @@ function cmdNew() {
   const repo = path.resolve(opt("repo") || (mode === "research" ? process.cwd() : ""));
   const arbiter = opt("arbiter");
   if ((!opt("repo") && mode !== "research") || !existsSync(repo) || !statSync(repo).isDirectory()) return answer(false, [`No folder at ${opt("repo") || "(none given)"}.`], "pass --repo with the folder the problem is about.");
-  if (!FAMILIES.includes(arbiter)) return answer(false, ["--arbiter must be claude or codex: the family of the model you are."], "run new again with --arbiter claude or --arbiter codex.");
+  if (!FAMILIES.includes(arbiter)) return answer(false, ["--arbiter must be claude, codex or gemini: the family of the model you are."], "run new again with --arbiter claude, --arbiter codex or --arbiter gemini.");
   if (mode === "research" && !cfg.writer) return answer(false, ["Research mode needs a Writer seat (it polishes the final report, or writes it in Korean), and none is set."], "ask the user to choose a Writer model in the Arbiter panel (Committee tab, Writer card), then run new again. Do not open the config yourself.");
   const { n, dir } = createJudgementDir(path.join(judgementsRoot(cfg), path.basename(repo)));
   mkdirSync(roundDir(dir, 1));

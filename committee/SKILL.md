@@ -67,7 +67,7 @@ you need, in one message if you can. Do not ask about future plans: the growth r
 that. Wait for the answers.
 
 Then start the judgement, naming the folder the problem is about and your own family (`claude` if
-you are a Claude model, `codex` if you are a Codex/GPT model):
+you are a Claude model, `codex` if you are a Codex/GPT model, `gemini` if you are a Gemini model):
 
 ```text
 node <skill>/committee.mjs new --repo <path> --arbiter claude --title "<short title>"
