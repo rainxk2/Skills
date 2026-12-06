@@ -1,5 +1,5 @@
 // Starts one fresh agent, waits for it to exit, and returns how it ended. Two launchers:
-//   cli    runs `claude -p` or `codex exec` directly (the default; needs no app)
+//   cli    runs `claude -p`, `codex exec` or `agy -p` directly (the default; needs no app)
 //   paseo  runs the agent as a Paseo agent through the `paseo` CLI
 // Every agent is new: nothing is resumed, so no agent carries memory from one round to the next.
 import { spawn, spawnSync } from "node:child_process";
@@ -69,6 +69,7 @@ export function resolveCommand(cmd, args) {
 export function binary(family, env = process.env) {
   if (family === "claude") return env.COMMITTEE_CLAUDE_BIN || "claude";
   if (family === "codex") return env.COMMITTEE_CODEX_BIN || "codex";
+  if (family === "gemini") return env.COMMITTEE_GEMINI_BIN || "agy";
   return env.COMMITTEE_PASEO_BIN || "paseo";
 }
 
@@ -78,9 +79,11 @@ function agentEnv(spec, env) {
   for (const key of ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX", "CODEX_THREAD_ID"]) delete out[key];
   if ((spec.auth || "subscription") === "subscription") {
     // A stray API key would quietly switch a subscription seat to API billing.
-    for (const key of spec.family === "claude" ? ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] : ["OPENAI_API_KEY", "CODEX_API_KEY"]) delete out[key];
+    const keys = { claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"], codex: ["OPENAI_API_KEY", "CODEX_API_KEY"], gemini: ["GEMINI_API_KEY", "GOOGLE_API_KEY"] }[spec.family] || [];
+    for (const key of keys) delete out[key];
   }
-  if (spec.home) out[spec.family === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"] = path.resolve(expandHome(spec.home));
+  // Gemini models have no home (config.mjs refuses one).
+  if (spec.home && spec.family !== "gemini") out[spec.family === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"] = path.resolve(expandHome(spec.home));
   for (const [k, v] of Object.entries(spec.env || {})) out[k] = String(v).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, name) => env[name] || "");
   return out;
 }
@@ -100,6 +103,10 @@ function rulePath(dir) {
 //              an agent write its notes).
 //   edit       Claude: acceptEdits with a shell. Codex: workspace-write.
 //   full       Claude: bypassPermissions. Codex: danger-full-access.
+// Gemini (agy -p): read-only and edit run in agy's default mode, which edits and runs commands in
+// the workspace (like Codex's workspace-write). agy has nothing in between: its accept-edits mode
+// ends the whole turn at the first command, and --sandbox does not hold writes on Windows.
+//   full       --dangerously-skip-permissions.
 // The profile adds what the role's work needs on top: web for a research checker, skills for the
 // Writer and research members, the evidence-run folder for the tester.
 function permissionOf(spec, opts) {
@@ -108,7 +115,17 @@ function permissionOf(spec, opts) {
   return level;
 }
 
-function cliArgs(spec, { profile, cwd, addDirs, level }) {
+function cliArgs(spec, { profile, cwd, addDirs, level, promptFile }) {
+  if (spec.family === "gemini") {
+    // agy takes the prompt only as an argument, so the prompt goes in a file and the argument
+    // points at it. The argument names the working folder: without it agy may take the prompt
+    // file's folder for the current one. Effort must be one the model takes (config.mjs checks `efforts`).
+    const args = ["--model", spec.model];
+    if (spec.effort) args.push("--effort", spec.effort);
+    if (level === "full") args.push("--dangerously-skip-permissions");
+    for (const d of [...addDirs, path.dirname(promptFile)]) args.push("--add-dir", d);
+    return [...args, ...(spec.args || []), `-p=Your working folder is ${cwd}. Read ${promptFile} and do exactly what it says.`];
+  }
   if (spec.family === "claude") {
     const args = ["-p", "--model", spec.model, "--no-session-persistence"];
     if (spec.effort) args.push("--effort", spec.effort);
@@ -177,10 +194,14 @@ function waitExit(child, log, timeoutMs) {
   });
 }
 
-function runCli(spec, opts) {
-  const args = cliArgs(spec, { ...opts, level: permissionOf(spec, opts) });
-  const { child, log } = startProcess(binary(spec.family, opts.env), args, { cwd: opts.cwd, env: agentEnv(spec, opts.env), stdin: opts.prompt, logFile: opts.logFile, onStart: opts.onStart });
-  return waitExit(child, log, opts.timeoutMs);
+async function runCli(spec, opts) {
+  const promptFile = spec.family === "gemini" ? path.join(opts.logDir, `${opts.name}.prompt.md`) : null;
+  if (promptFile) writeFileSync(promptFile, opts.prompt || "");
+  const args = cliArgs(spec, { ...opts, level: permissionOf(spec, opts), promptFile });
+  const { child, log } = startProcess(binary(spec.family, opts.env), args, { cwd: opts.cwd, env: agentEnv(spec, opts.env), stdin: promptFile ? "" : opts.prompt, logFile: opts.logFile, onStart: opts.onStart });
+  const ended = await waitExit(child, log, opts.timeoutMs);
+  if (promptFile) rmSync(promptFile, { force: true });
+  return ended;
 }
 
 // Paseo takes the prompt as a command-line argument, so the full prompt goes in a file beside the
@@ -188,7 +209,8 @@ function runCli(spec, opts) {
 async function runPaseo(spec, opts) {
   const promptFile = path.join(opts.cwd, `${opts.name}.prompt.md`);
   writeFileSync(promptFile, opts.prompt);
-  const provider = spec.paseoProvider || spec.family;
+  // Paseo runs Gemini models in its Antigravity provider.
+  const provider = spec.paseoProvider || (spec.family === "gemini" ? "antigravity" : spec.family);
   const args = ["run", "--json", "--provider", `${provider}/${spec.model}`, "--cwd", opts.cwd, "--title", opts.title, "--label", `committee=${opts.label}`];
   if (spec.effort) args.push("--thinking", spec.effort);
   if (spec.paseoMode) args.push("--mode", spec.paseoMode);

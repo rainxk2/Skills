@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// A stand-in for `claude` and `codex` in the tests. It reads the prompt from stdin, finds its role
+// A stand-in for `claude`, `codex` and `agy` in the tests. It reads the prompt from stdin (agy: from
+// the file its -p argument names), finds its role
 // from the prompt's first line, and writes the files a real agent would. FAKE_LOG gets one JSON line
 // per call; FAKE_SCENARIO (a JSON file) bends the behaviour for a test.
 import { spawnSync } from "node:child_process";
@@ -11,7 +12,8 @@ if (args.includes("--version")) {
   process.stdout.write(`fake-${family} 1.0\n`);
   process.exit(0);
 }
-const prompt = readFileSync(0, "utf8");
+const promptArg = family === "gemini" ? (/^-p=Your working folder is .*\. Read (.*) and do exactly what it says\.$/.exec(args.at(-1) || "") || [])[1] : null;
+const prompt = promptArg ? readFileSync(promptArg, "utf8") : readFileSync(0, "utf8");
 const scenario = process.env.FAKE_SCENARIO && existsSync(process.env.FAKE_SCENARIO) ? JSON.parse(readFileSync(process.env.FAKE_SCENARIO, "utf8")) : {};
 const role = (/^Role: (.*)$/m.exec(prompt) || [])[1] || "unknown";
 const grab = (re) => (re.exec(prompt) || [])[1];

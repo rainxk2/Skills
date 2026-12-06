@@ -14,6 +14,8 @@ export const DEFAULT_PERMISSION = { coordinator: "full", thread: "full", arbiter
 // one to start the chat with.
 export function paseoProvider(spec, env = process.env) {
   if (spec.paseoProvider) return spec.paseoProvider;
+  // Gemini models run in Paseo's Antigravity provider, which has one sign-in and no folder to match.
+  if (spec.family === "gemini") return "antigravity";
   const key = spec.family === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
   const norm = (p) => {
     const abs = path.resolve(expandHome(p));
@@ -49,6 +51,7 @@ export function paseoMode(spec, role) {
   if (spec.paseoMode) return spec.paseoMode;
   const level = spec.permission && spec.permission !== "auto" ? spec.permission : DEFAULT_PERMISSION[role];
   if (spec.family === "claude") return { "read-only": "default", edit: "acceptEdits", full: "bypassPermissions" }[level];
+  if (spec.family === "gemini") return { "read-only": "default", edit: "accept-edits", full: "full-access" }[level];
   return level === "full" ? "full-access" : "auto";
 }
 

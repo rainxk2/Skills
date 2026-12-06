@@ -47,7 +47,7 @@ Ask the user every question whose answer would change what gets built: what "don
 must not change, which branch the PRs go into if it is not the usual one. Wait for the answers.
 
 Then start the run, naming the repository, your own family (`claude` if you are a Claude model,
-`codex` if you are a Codex/GPT model) and a short title:
+`codex` if you are a Codex/GPT model, `gemini` if you are a Gemini model) and a short title:
 
 ```text
 node <skill>/orchestrate.mjs new --repo <path> --family claude --title "<short title>" [--base <branch>]

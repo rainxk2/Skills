@@ -15,7 +15,10 @@
     "opus": { "family": "claude", "model": "claude-opus-5-5", "effort": "high", "fast": false, "auth": "subscription", "cost": 90 },
     "sonnet": { "family": "claude", "model": "claude-sonnet-5-5", "effort": "high", "fast": false, "auth": "subscription", "cost": 80 },
     "haiku": { "family": "claude", "model": "claude-haiku-5-5", "effort": "medium", "fast": false, "auth": "subscription", "cost": 70 },
-    "fable": { "family": "claude", "model": "claude-fable-5-2", "effort": "high", "fast": false, "auth": "subscription", "cost": 100 }
+    "fable": { "family": "claude", "model": "claude-fable-5-2", "effort": "high", "fast": false, "auth": "subscription", "cost": 100 },
+    "neon": { "family": "gemini", "model": "gemini-4-neon", "effort": "high", "efforts": ["low", "medium", "high", "xhigh"], "fast": false, "auth": "subscription", "cost": 90 },
+    "carbon": { "family": "gemini", "model": "gemini-4-carbon", "effort": "high", "efforts": ["low", "medium", "high"], "fast": false, "auth": "subscription", "cost": 80 },
+    "hydrogen": { "family": "gemini", "model": "gemini-4-hydrogen", "effort": "high", "efforts": ["low", "medium", "high", "xhigh"], "fast": false, "auth": "subscription", "cost": 70 }
   },
   "seats": { "c1": "opus", "c2": "astra" },
   "checker": "luna",

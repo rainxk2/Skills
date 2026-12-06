@@ -47,7 +47,7 @@ Judgements and Orchestration runs stay in their own folders (`Committee/`, `Orch
 ## Runner commands
 
 ```text
-node loop.mjs new    --repo <path> --arbiter claude|codex --title <text> [--base <branch>]
+node loop.mjs new    --repo <path> --arbiter claude|codex|gemini --title <text> [--base <branch>]
 node loop.mjs next   --dir <loop folder>
 node loop.mjs status --dir <loop folder>
 node loop.mjs stop   --dir <loop folder>

@@ -416,14 +416,14 @@ function replace({ dir, kind, hb, info, env, log, config }) {
   if (!info && kind === "orchestration" && config.orchestration?.orchestrator) {
     const errors = [];
     const spec = resolveRole(config.orchestration.orchestrator, config.models || {}, "orchestration.orchestrator", errors);
-    if (spec) info = { Provider: spec.paseoProvider || spec.family, Model: spec.model, Thinking: spec.effort, Name: "Orchestrator", Cwd: dir };
+    if (spec) info = { Provider: spec.paseoProvider || (spec.family === "gemini" ? "antigravity" : spec.family), Model: spec.model, Thinking: spec.effort, Name: "Orchestrator", Cwd: dir };
   }
   // A coordinator takes the model on the Coordinator card, like the one it replaces did.
   const extra = [];
   if (kind === "coordinator") {
     const spec = config.coordinator?.coordinator;
     const repo = readJson(path.join(dir, "job.json"))?.repo;
-    if (spec) info = { ...(info || {}), Model: spec.model, Thinking: spec.effort || "auto", Provider: chat ? chat.paseoProvider(spec, env) : spec.paseoProvider || spec.family, Mode: chat ? chat.paseoMode(spec, "coordinator") : info?.Mode, Name: info?.Name || `Coordinator: ${path.basename(repo || dir)}`, Cwd: repo || info?.Cwd };
+    if (spec) info = { ...(info || {}), Model: spec.model, Thinking: spec.effort || "auto", Provider: chat ? chat.paseoProvider(spec, env) : spec.paseoProvider || (spec.family === "gemini" ? "antigravity" : spec.family), Mode: chat ? chat.paseoMode(spec, "coordinator") : info?.Mode, Name: info?.Name || `Coordinator: ${path.basename(repo || dir)}`, Cwd: repo || info?.Cwd };
     if (repo) extra.push("--label", `arbiter-coordinator=${path.basename(repo)}`);
     if (info?.Mode) extra.push("--mode", String(info.Mode));
     if (spec && chat) extra.push(...chat.fastArgs(spec));

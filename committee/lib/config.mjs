@@ -5,7 +5,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-export const FAMILIES = ["claude", "codex"];
+// gemini runs on the Antigravity CLI (`agy`), Google's successor to the Gemini CLI.
+export const FAMILIES = ["claude", "codex", "gemini"];
 export const LAUNCHERS = ["cli", "paseo"];
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
@@ -31,12 +32,18 @@ export function parseDuration(text, fallbackMs) {
 
 function checkAgent(spec, where, errors) {
   if (!spec || typeof spec !== "object") return errors.push(`${where} is missing`);
-  if (!FAMILIES.includes(spec.family)) errors.push(`${where}.family must be "claude" or "codex"`);
+  if (!FAMILIES.includes(spec.family)) errors.push(`${where}.family must be "claude", "codex" or "gemini"`);
   if (typeof spec.model !== "string" || !/^[A-Za-z0-9._:/[\]-]+$/.test(spec.model)) errors.push(`${where}.model must be a model name such as "opus" or "gpt-6.2-astra"`);
   if (spec.effort !== undefined && !EFFORTS.includes(spec.effort)) errors.push(`${where}.effort must be one of ${EFFORTS.join(", ")}`);
   if (spec.fast !== undefined && typeof spec.fast !== "boolean") errors.push(`${where}.fast must be true or false`);
   // Claude fast mode turns on without usage credits but does nothing, so it is not offered.
   if (spec.family === "claude" && spec.fast) errors.push(`${where}.fast must be false: fast mode is not available for Claude models`);
+  if (spec.family === "gemini" && spec.fast) errors.push(`${where}.fast must be false: fast mode is not available for Gemini models`);
+  // agy keeps its sign-in in the system keyring, not in a folder, so there is no second home to pick.
+  if (spec.family === "gemini" && spec.home) errors.push(`${where}.home is not available for Gemini models: agy has one sign-in per Windows user`);
+  // The reasoning levels this model takes, when it takes fewer than all five (agy refuses the rest).
+  if (spec.efforts !== undefined && !(Array.isArray(spec.efforts) && spec.efforts.length && spec.efforts.every((e) => EFFORTS.includes(e)))) errors.push(`${where}.efforts must be a list of ${EFFORTS.join(", ")}`);
+  else if (spec.efforts && spec.effort && !spec.efforts.includes(spec.effort)) errors.push(`${where}.effort must be one of ${spec.efforts.join(", ")}: the model takes no other`);
   if (spec.auth !== undefined && !["subscription", "api"].includes(spec.auth)) errors.push(`${where}.auth must be "subscription" or "api"`);
   if (spec.home !== undefined && typeof spec.home !== "string") errors.push(`${where}.home must be a folder path`);
   if (spec.env !== undefined && (typeof spec.env !== "object" || Array.isArray(spec.env))) errors.push(`${where}.env must be an object of NAME: value`);
@@ -61,6 +68,7 @@ export function resolveRole(ref, models, where, errors) {
     const spec = { ...models[name], name };
     if (typeof ref === "object") {
       if (ref.effort !== undefined) spec.effort = ref.effort || undefined;
+      if (spec.effort && Array.isArray(spec.efforts) && !spec.efforts.includes(spec.effort)) errors.push(`${where}.effort must be one of ${spec.efforts.join(", ")}: ${name} takes no other`);
       if (ref.fast !== undefined) spec.fast = ref.fast;
       if (spec.effort === undefined) delete spec.effort;
       // The role's own permission: "read-only", "edit", "full", or "auto" (seats only: by mode).
