@@ -52,7 +52,7 @@ node coordinator.mjs sub --repo <repo> <question file> [<question file> ...]
 node coordinator.mjs sub --repo <repo> --copies 3 --from <question file>
 ```
 
-They only read, and they finish before the command returns. When the command says the card is off,
+They only read, and they finish before the command returns. When the command says the card is off or has no model,
 answer it yourself. Never open a thread for a quick ask.
 
 **A thread is for changing code or for long work.** Before you start one, look at your threads

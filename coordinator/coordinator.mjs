@@ -284,8 +284,9 @@ try {
     beat();
     const config = settings();
     if (config.coordinator.subagentOn === false) fail("the Subagent card is off (Arbiter panel, Coordinator tab). Answer it yourself, or start a thread if it is real work.");
-    const spec = config.coordinator.subagent || config.coordinator.thread;
-    if (!spec) fail("there is no Subagent model and no Thread model: Andy sets them on the cards (Arbiter panel, Coordinator tab). Answer it yourself meanwhile.");
+    // Andy picks this model himself: with none on the card, no subagent is called.
+    const spec = config.coordinator.subagent;
+    if (!spec) fail("no model on the Subagent card, so no subagents. Answer it yourself.");
     const copies = flags.copies === undefined ? 0 : Number(flags.copies);
     const files = copies ? Array.from({ length: copies }, () => need("from", "<question file>")) : words.slice(1);
     if (copies && (!Number.isInteger(copies) || copies < 1)) fail("--copies must be a whole number from 1");
@@ -379,8 +380,8 @@ try {
       const s = config.coordinator?.[role];
       say(`  ${CARD[role]}: ${s ? `${s.name || s.model}${s.effort ? `, ${s.effort}` : ""}` : role === "watcher" ? "not set (no thread is checked for hangs)" : "not set"}`);
     }
-    const sa = config.coordinator?.subagent || config.coordinator?.thread;
-    say(`  Subagent: ${config.coordinator?.subagentOn === false ? "off (call none)" : sa ? `${sa.name || sa.model}${sa.effort ? `, ${sa.effort}` : ""}${config.coordinator?.subagent ? "" : " (the Thread card's)"}, up to ${MAX_SUBAGENTS} at once` : "not set"}`);
+    const sa = config.coordinator?.subagent;
+    say(`  Subagent: ${config.coordinator?.subagentOn === false ? "off (call none)" : sa ? `${sa.name || sa.model}${sa.effort ? `, ${sa.effort}` : ""}, up to ${MAX_SUBAGENTS} at once` : "no model (call none)"}`);
     say("");
     say("Threads:");
     if (!st.threads.length) say("  (none)");
