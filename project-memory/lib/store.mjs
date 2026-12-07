@@ -11,7 +11,7 @@
 //   ### Access       items: where a key is kept, never the key
 //   ## Decisions     items
 //   ## Notes         items with a `ref` (a file in the notes folder beside memory.md); only the coordinator
-//   ## Ongoing work  items with a `ref` (the run or judgement); only the Orchestrator and Arbiter
+//   ## Ongoing work  items with a `ref` (the run or judgement); only the Orchestrator and Arbiter (Andy can delete one)
 //   ## Flags         items with a `ref` (the changed entry): changes made during unattended runs
 //
 // An item is one line: - **D3** `ref` text _(who, date)_   (the `ref` is optional).
