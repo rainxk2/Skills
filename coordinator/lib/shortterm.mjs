@@ -2,9 +2,10 @@
 //
 // It holds the chats the coordinator started (its threads) and what is waiting on Andy. Only the
 // coordinator reads and changes it, through coordinator.mjs. Lasting facts and decisions do not stay
-// here: they go into the long-term memory (memory.md), and a thread's line is dropped when the
-// thread is finished. The Coordinator screen in Paseo reads the same file with its own copy of this
-// layout (Paseo-Arbiter, memory-plugin/server/coordinator.ts): change both together.
+// here: they go into the long-term memory (memory.md). A finished thread stays listed (the
+// Coordinator screen shows it under Done, and a follow-up goes back to it) until its topic is closed
+// for good or more than 10 finished ones are listed. The Coordinator screen in Paseo reads the same
+// file with its own copy of this layout (Paseo-Arbiter, memory-plugin/server/coordinator.ts): change both together.
 //
 //   # Coordinator notes: <name>
 //   (fixed header lines)

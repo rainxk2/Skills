@@ -14,15 +14,18 @@
 //   node coordinator.mjs waiting add   --repo <repo> [--thread T1] --text "..."
 //   node coordinator.mjs waiting done  --repo <repo> --id Q1
 //   node coordinator.mjs heartbeat     --repo <repo>
+//   node coordinator.mjs sub           --repo <repo> <question file> [<question file> ...]
+//   node coordinator.mjs sub           --repo <repo> --copies 3 --from <question file>
 //
 // A thread (not the coordinator) asks the coordinator something with:
 //   node coordinator.mjs ask           --repo <repo> --from <file>
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, resolveRole } from "../committee/lib/config.mjs";
-import { binary, resolveCommand } from "../committee/lib/launch.mjs";
+import { binary, resolveCommand, runAgent } from "../committee/lib/launch.mjs";
 import { heartbeat } from "../committee/lib/watcher.mjs";
 import { load as loadMemory, memoryFile, noteFiles, notesDir, repoRoot } from "../project-memory/lib/store.mjs";
 import { fastArgs, paseoMode, paseoProvider } from "./lib/paseo.mjs";
@@ -38,6 +41,10 @@ const skillOf = (name) => path.resolve(HERE, "..", name, "SKILL.md");
 // for as long as the chat works.
 const WAIT = "It works on its own now. Tell Andy it started and end your turn. Do not wait for it or check on it: you get a message when it stops.";
 const CARD = { coordinator: "Coordinator", thread: "Thread", arbiter: "Arbiter", watcher: "Watcher" };
+// The most copies of the subagent one `sub` call runs at once.
+const MAX_SUBAGENTS = 10;
+// A quick ask that runs longer than this is not quick: it is stopped and reported.
+const SUB_TIMEOUT_MS = 20 * 60_000;
 
 // ---- arguments ----------------------------------------------------------------------------------
 
@@ -271,6 +278,87 @@ try {
     const who = me ? `Thread ${me.id} ("${me.title}")` : `A chat (${process.env.PASEO_AGENT_ID || "unknown"})`;
     send(hb.agentId, `${who} asks:\n\n${textOf()}\n\nAnswer it with: node "${SELF}" thread say --repo "${repo}" --id ${me ? me.id : "<its thread>"} --from <file>. It keeps working on its best guess meanwhile.`, path.join(dir, "outbox"));
     say("asked. Keep working on your best guess; the answer arrives as a message in this chat.");
+  } else if (cmd === "sub") {
+    // Quick asks: copies of the Subagent card's model, all at once, read-only. Nothing is listed
+    // as a thread: the answers come back here, and the coordinator answers Andy itself.
+    beat();
+    const config = settings();
+    if (config.coordinator.subagentOn === false) fail("the Subagent card is off (Arbiter panel, Coordinator tab). Answer it yourself, or start a thread if it is real work.");
+    const spec = config.coordinator.subagent || config.coordinator.thread;
+    if (!spec) fail("there is no Subagent model and no Thread model: Andy sets them on the cards (Arbiter panel, Coordinator tab). Answer it yourself meanwhile.");
+    const copies = flags.copies === undefined ? 0 : Number(flags.copies);
+    const files = copies ? Array.from({ length: copies }, () => need("from", "<question file>")) : words.slice(1);
+    if (copies && (!Number.isInteger(copies) || copies < 1)) fail("--copies must be a whole number from 1");
+    if (!files.length) fail("give one question file per subagent, or --copies N --from <file>");
+    if (files.length > MAX_SUBAGENTS) fail(`at most ${MAX_SUBAGENTS} subagents at once (got ${files.length}). Split the asks into rounds.`);
+    for (const f of files) if (!existsSync(f) || !readFileSync(f, "utf8").trim()) fail(`there is no question in ${f}`);
+    const run = path.join(dir, "sub", String(Date.now()));
+    const answers = await Promise.all(
+      files.map(async (file, i) => {
+        // Each copy works in its own empty folder and reads the repo: read-only never lets it edit the repo.
+        const cwd = path.join(run, String(i + 1));
+        mkdirSync(cwd, { recursive: true });
+        const last = path.join(cwd, "answer.md");
+        const own = spec.family === "codex" ? { ...spec, args: [...(spec.args || []), "-o", last] } : spec;
+        let crashes = 0;
+        const prompt = [
+          `You are a subagent of the coordinator of ${path.basename(repo)} (repository: ${repo}). Answer the question below and stop.`,
+          "You may read anything in the repository and run read-only commands. Change nothing: no edits, no commits, no messages to anyone.",
+          "Your final message is the answer the coordinator reads: short, plain, with the file paths or commands it rests on.",
+          "",
+          "## The question",
+          "",
+          readFileSync(file, "utf8").trim(),
+        ].join("\n");
+        const res = await runAgent(
+          { ...own, permission: "read-only" },
+          {
+            // Quick asks stay plain processes even inside Paseo: no chat or workspace for each.
+            launcher: "cli",
+            forceCli: true,
+            name: `sub-${i + 1}`,
+            title: `Subagent ${i + 1}`,
+            label: "coordinator-sub",
+            cwd,
+            addDirs: [repo],
+            prompt,
+            profile: "analyst",
+            timeoutMs: SUB_TIMEOUT_MS,
+            logDir: cwd,
+            registry: null,
+            // A copy that crashes is tried again twice, then reported.
+            isStopped: () => ++crashes >= 3,
+          },
+        );
+        const text = existsSync(last) ? readFileSync(last, "utf8") : existsSync(res.logFile) ? readFileSync(res.logFile, "utf8") : "";
+        const how = res.status === "timeout" ? " (stopped: it ran past 20 minutes)" : res.status === "error" ? ` (could not start: ${res.detail})` : res.code ? ` (exited with code ${res.code})` : "";
+        return `### ${i + 1}. ${path.basename(file)}${how}\n\n${text.trim() || "(no answer)"}`;
+      }),
+    );
+    say(`${files.length} subagent${files.length > 1 ? "s" : ""} (${spec.name || spec.model}${spec.effort ? `, ${spec.effort}` : ""}) answered:`);
+    say("");
+    say(answers.join("\n\n"));
+    rmSync(run, { recursive: true, force: true });
+  } else if (cmd === "debate" && (sub === "start" || sub === "stop")) {
+    // Only when Andy asks. The Group Chat plugin in Paseo runs the debate: this leaves it a request,
+    // which it takes when this chat's turn ends. Its seats become chats under this chat.
+    beat();
+    const parent = String(process.env.PASEO_AGENT_ID || "").trim();
+    if (!parent) fail("a debate starts only from a Paseo chat (the coordinator, or one of its threads).");
+    const home = path.resolve(process.env.COMMITTEE_HOME || path.join(homedir(), ".committee"));
+    const reqDir = path.join(home, "groupchat", "requests");
+    mkdirSync(reqDir, { recursive: true });
+    const req = sub === "stop"
+      ? { parent, stop: typeof flags.id === "string" ? flags.id : "latest" }
+      : { parent, folder: repo, title: need("title", '"<a short title>"'), topic: textOf("topic") };
+    const file = path.join(reqDir, `${Date.now()}-${process.pid}.json`);
+    writeFileSync(`${file}.tmp`, JSON.stringify(req, null, 2));
+    renameSync(`${file}.tmp`, file);
+    if (sub === "stop") say("asked to stop it. When your turn ends, no new round starts; the models write their summaries and you get them as usual.");
+    else {
+      say(`debate "${req.title}" asked for. It starts when your turn ends: tell Andy in one line that the models are debating it, and end your turn.`);
+      say("You get a message with each model's summary when it ends. Do not wait for it or check on it.");
+    }
   } else if (cmd === "heartbeat") {
     beat();
     say("ok");
@@ -291,6 +379,8 @@ try {
       const s = config.coordinator?.[role];
       say(`  ${CARD[role]}: ${s ? `${s.name || s.model}${s.effort ? `, ${s.effort}` : ""}` : role === "watcher" ? "not set (no thread is checked for hangs)" : "not set"}`);
     }
+    const sa = config.coordinator?.subagent || config.coordinator?.thread;
+    say(`  Subagent: ${config.coordinator?.subagentOn === false ? "off (call none)" : sa ? `${sa.name || sa.model}${sa.effort ? `, ${sa.effort}` : ""}${config.coordinator?.subagent ? "" : " (the Thread card's)"}, up to ${MAX_SUBAGENTS} at once` : "not set"}`);
     say("");
     say("Threads:");
     if (!st.threads.length) say("  (none)");

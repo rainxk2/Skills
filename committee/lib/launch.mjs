@@ -204,6 +204,143 @@ async function runCli(spec, opts) {
   return ended;
 }
 
+// ---- inside Paseo: every agent is a Paseo chat under the chat that started the run --------------
+//
+// A runner started from a Paseo chat's shell (PASEO_AGENT_ID is set) runs each agent as a Paseo
+// chat with that chat as its parent, so Andy sees the members nested under it, on any device.
+// Paseo runs a child chat in its parent's folder, so each agent first gets a hidden workspace on
+// its own folder (a seat folder, a task's worktree) inside the repo's Paseo project: the chat stays
+// in that folder, and the sidebar gets no new rows or projects. The chats stay until the run ends
+// (endPaseoChats, called where the run's Watcher is turned off). A runner started from a terminal
+// keeps the cli launcher.
+
+// The coordinator's rules for a model's Paseo provider and Fast. Installed beside this skill.
+const paseoRules = await import(new URL("../../coordinator/lib/paseo.mjs", import.meta.url).href).catch(() => null);
+
+export function insidePaseo(env = process.env) {
+  return Boolean(String(env.PASEO_AGENT_ID || "").trim());
+}
+
+const usePaseo = (opts) => opts.launcher === "paseo" || (!opts.forceCli && insidePaseo(opts.env || process.env));
+
+function paseoCli(args, env) {
+  const c = resolveCommand(binary("paseo", env), args);
+  return spawnSync(c.file, c.args, { encoding: "utf8", windowsHide: true, windowsVerbatimArguments: Boolean(c.verbatim), env, timeout: 120_000 });
+}
+
+function paseoJson(args, env) {
+  const r = paseoCli([...args, "--json"], env);
+  if (r.status !== 0) return null;
+  try {
+    return JSON.parse(r.stdout);
+  } catch {
+    return null;
+  }
+}
+
+// The Paseo mode for a permission level. Chats run unattended, so no level may stop on a question:
+// read-only and edit use Claude's auto mode and Codex's workspace sandbox, and the prompt says what
+// the agent may change.
+function nestedMode(spec, level) {
+  if (spec.paseoMode) return spec.paseoMode;
+  if (spec.family === "claude") return level === "full" ? "bypassPermissions" : "auto";
+  if (spec.family === "gemini") return "full-access";
+  return level === "full" ? "full-access" : "auto";
+}
+
+const norm = (p) => {
+  const abs = path.resolve(p);
+  return process.platform === "win32" ? abs.toLowerCase() : abs;
+};
+
+// The project of the chat that started the run: the registered project whose folder holds its folder.
+const projectOf = new Map();
+function callerProject(env) {
+  const caller = String(env.PASEO_AGENT_ID).trim();
+  if (projectOf.has(caller)) return projectOf.get(caller);
+  const info = paseoJson(["inspect", caller], env);
+  const cwd = info && (info.Cwd || info.cwd);
+  const list = cwd ? paseoJson(["project", "ls"], env) : null;
+  let best = null;
+  for (const p of Array.isArray(list) ? list : []) {
+    const root = p.path || p.projectRootPath;
+    if (!root) continue;
+    const r = norm(root);
+    const c = norm(cwd);
+    if ((c === r || c.startsWith(r + path.sep)) && (!best || r.length > norm(best.path || best.projectRootPath).length)) best = p;
+  }
+  const id = best ? best.projectId || best.id : null;
+  projectOf.set(caller, id);
+  return id;
+}
+
+// The file listing the chats a run keeps until it ends: beside the run's agent registry.
+const keptFile = (registry) => path.join(path.dirname(registry), "paseo-chats.jsonl");
+
+// Archives the workspace (and with it the chat) of every chat the run in `dir` kept. Archiving
+// keeps the folder and its files. Safe to call twice.
+export function endPaseoChats(dir, env = process.env) {
+  const file = path.join(dir, "paseo-chats.jsonl");
+  if (!existsSync(file)) return 0;
+  let n = 0;
+  for (const line of readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean)) {
+    try {
+      const { agentId, workspaceId } = JSON.parse(line);
+      if (agentId) paseoCli(["stop", agentId], env);
+      if (workspaceId && paseoCli(["workspace", "archive", workspaceId], env).status === 0) n += 1;
+    } catch {
+      /* a broken line: skip it */
+    }
+  }
+  rmSync(file, { force: true });
+  return n;
+}
+
+async function runNested(spec, opts) {
+  const env = opts.env || process.env;
+  const project = callerProject(env);
+  const title = String(opts.title || opts.name).replace(/["%!^\r\n]/g, " ");
+  // The agent's own folder, as a hidden workspace in the caller's project.
+  const ws = paseoJson(["workspace", "create", "--isolation", "local", "--path", opts.cwd, "--title", title, "--background", ...(project ? ["--project", project] : [])], env);
+  const workspaceId = ws && (ws.workspaceId || ws.id);
+  if (!workspaceId) return { status: "error", detail: "Paseo did not make a workspace for the agent's folder" };
+  const promptFile = path.join(opts.cwd, `${opts.name}.prompt.md`);
+  const level = permissionOf(spec, opts);
+  const rules = level === "full" ? "" : `\n\nYou may change files only in your working folder (${opts.cwd})${level === "edit" ? " and the folders the task names" : ""}. Everything else, the repository included, you only read.`;
+  writeFileSync(promptFile, opts.prompt + rules);
+  const provider = paseoRules ? paseoRules.paseoProvider(spec, env) : spec.paseoProvider || (spec.family === "gemini" ? "antigravity" : spec.family);
+  const args = ["run", "--json", "--no-wait", "--workspace", workspaceId, "--provider", `${provider}/${spec.model}`, "--title", title, "--label", `committee=${opts.label}`, "--mode", nestedMode(spec, level)];
+  if (spec.effort) args.push("--thinking", spec.effort);
+  if (paseoRules) args.push(...paseoRules.fastArgs(spec));
+  // What the agent itself must see: its registry entry, for the Watcher, and the model's own env.
+  for (const key of ["COMMITTEE_AGENT_REGISTRY", "COMMITTEE_AGENT_NAME"]) if (env[key]) args.push("--env", `${key}=${env[key]}`);
+  for (const [k, v] of Object.entries(spec.env || {})) args.push("--env", `${k}=${String(v).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, name) => env[name] || "")}`);
+  args.push(`Your working folder is ${opts.cwd}. Read ${promptFile} and do exactly what it says.`);
+  const started = paseoCli(args, env);
+  const agentId = (/"agentId"\s*:\s*"([^"]+)"/.exec(started.stdout || "") || [])[1];
+  if (!agentId) {
+    paseoCli(["workspace", "archive", workspaceId], env);
+    return { status: "error", detail: `Paseo did not start the chat: ${String(started.stderr || started.stdout || "").trim().slice(0, 300)}` };
+  }
+  if (opts.registry) {
+    mkdirSync(path.dirname(keptFile(opts.registry)), { recursive: true });
+    writeFileSync(keptFile(opts.registry), JSON.stringify({ agentId, workspaceId, name: opts.name }) + "\n", { flag: "a" });
+  }
+  // The registered process is the wait, so a restart (which kills it) also stops the chat.
+  const waitArgs = ["wait", agentId, ...(opts.timeoutMs != null ? ["--timeout", String(Math.ceil(opts.timeoutMs / 1000))] : [])];
+  const { child, log } = startProcess(binary("paseo", env), waitArgs, { cwd: opts.cwd, env, logFile: opts.logFile, onStart: opts.onStart });
+  const ended = await waitExit(child, log, opts.timeoutMs == null ? null : opts.timeoutMs + 60000);
+  const info = paseoJson(["inspect", agentId], env);
+  const status = String((info && (info.Status || info.status)) || "").toLowerCase();
+  const clean = ended.status === "exited" && ended.code === 0 && status !== "error" && status !== "running";
+  if (!clean) paseoCli(["stop", agentId], env);
+  // With no registry (a Watcher's hang check) nobody ends the run's chats: this one goes now.
+  if (!opts.registry) paseoCli(["workspace", "archive", workspaceId], env);
+  rmSync(promptFile, { force: true });
+  if (ended.status === "timeout" || (ended.status === "exited" && ended.code !== 0 && status === "running")) return { status: "timeout" };
+  return clean ? { status: "exited", code: 0 } : { status: "exited", code: 1, detail: status ? `the chat ended as ${status}` : "the wait ended early" };
+}
+
 // Paseo takes the prompt as a command-line argument, so the full prompt goes in a file beside the
 // agent and the argument only points at it.
 async function runPaseo(spec, opts) {
@@ -347,7 +484,7 @@ async function runOnce(spec, opts) {
   const agentEnvVars = opts.exposeName && opts.registry ? { ...env, COMMITTEE_AGENT_REGISTRY: opts.registry, COMMITTEE_AGENT_NAME: opts.name } : env;
   const full = { addDirs: [], profile: "analyst", ...opts, env: agentEnvVars, logDir, logFile, onStart };
   try {
-    const result = opts.launcher === "paseo" ? await runPaseo(spec, full) : await runCli(spec, full);
+    const result = !usePaseo(full) ? await runCli(spec, full) : insidePaseo(env) ? await runNested(spec, full) : await runPaseo(spec, full);
     return { ...result, logFile };
   } catch (e) {
     return { status: "error", detail: e.message, logFile };

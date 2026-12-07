@@ -4,8 +4,12 @@ One chat per repo that Andy talks to about that repo. He opens it from the Coord
 Paseo (the `memory-plugin` in Paseo-Arbiter), which also lists the chats the coordinator started.
 
 - It answers quick things itself and never changes code.
-- It starts normal chats and simple fixes on its own, as threads. It starts a Committee, an
-  Orchestration or an Arbiter Loop only when Andy asks.
+- Quick asks it answers itself or with copies of its subagent (the Subagent card, up to 10 at
+  once, read-only). Code changes and long work go to threads: a close topic goes back to the
+  thread it already has, a quite different one gets a new thread.
+- It starts a Committee, an Orchestration, an Arbiter Loop or a debate only when Andy asks (a
+  debate on "토론해서 정해" or /debate). The members of each are Paseo chats under the chat that
+  runs it, and the Coordinator screen shows them nested under its row.
 - A thread never waits in the middle: it checks the project memory, asks the coordinator, and goes
   on with its best guess. Only a step that goes against a decision or cannot be undone is left for
   Andy, and the coordinator shows him that question without answering it.
@@ -14,7 +18,7 @@ Paseo (the `memory-plugin` in Paseo-Arbiter), which also lists the chats the coo
   memory) holds its threads and what is waiting on Andy.
 - It can write other files for agents into the `notes` folder beside the memory.
 - The models come from the Coordinator tab of the Arbiter panel: the Coordinator card, the Thread
-  card, the Arbiter card and the Watcher card. Every chat it starts is a Paseo chat, started with
+  card, the Arbiter card, the Watcher card and the Subagent card. Every chat it starts is a Paseo chat, started with
   the `paseo` CLI.
 - Paseo's Memory plugin tells the coordinator when a chat it started stops. The Watcher restarts a
   coordinator that died or hung, and tells it about a thread that died without stopping properly.

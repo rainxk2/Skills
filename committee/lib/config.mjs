@@ -170,6 +170,16 @@ export function loadConfig(env = process.env) {
     config.coordinator.watcher = pick(coord.watcher, "coordinator.watcher");
     roles.push([config.coordinator.watcher, "coordinator.watcher", named]);
   } else config.coordinator.watcher = null;
+  // The coordinator's subagent: one card, called up to 10 at once for quick asks. Optional: with no
+  // model of its own it uses the Thread card's. Off on its card: the coordinator calls none.
+  const sub = coord.subagent;
+  const subHasModel = (typeof sub === "string" && sub !== "") || (sub && typeof sub === "object" && ((typeof sub.use === "string" && sub.use !== "") || sub.family !== undefined));
+  if (subHasModel) {
+    const named = typeof coord.subagent === "string";
+    config.coordinator.subagent = pick(coord.subagent, "coordinator.subagent");
+    roles.push([config.coordinator.subagent, "coordinator.subagent", named]);
+  } else config.coordinator.subagent = null;
+  config.coordinator.subagentOn = !(coord.subagent && typeof coord.subagent === "object" && coord.subagent.on === false);
   if (!["english", "korean"].includes(config.reportLanguage)) errors.push('reportLanguage must be "english" or "korean"');
   if (typeof config.humanizerSkill !== "string" || (config.humanizerSkill && !/^[\w:.-]+$/.test(config.humanizerSkill))) errors.push("humanizerSkill must be empty or a skill name (letters, digits, _ : . -)");
   if (config.launcher === "paseo") {
