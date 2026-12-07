@@ -29,7 +29,8 @@ Orchestrator or the Arbiter the way your instructions say.
   saying what the file is for. Read the one that fits your work. Only the coordinator writes them
   (`note`, `unnote`).
 - **Ongoing work**: what is being worked on now. The Committee and Orchestration runners add, update
-  and remove their own line themselves; only the Orchestrator and the Arbiter may touch it.
+  and remove their own line themselves; of the agents, only the Orchestrator and the Arbiter may touch it.
+  Andy can delete a line on the Memory screen, such as one a stopped run left behind.
 
 ## Commands
 
