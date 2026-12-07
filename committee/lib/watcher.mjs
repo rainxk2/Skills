@@ -28,7 +28,7 @@ import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, resolveRole } from "./config.mjs";
-import { binary, listAgents, resolveCommand, runAgent } from "./launch.mjs";
+import { binary, endPaseoChats, listAgents, resolveCommand, runAgent } from "./launch.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 export const KINDS = ["committee", "orchestration", "coordinator"];
@@ -98,8 +98,12 @@ export function startWatcher(dir, kind, env = process.env) {
 }
 
 // The job is over (finished or stopped): the Watcher ends at its next check.
+// The run ended: its Watcher stops, and the Paseo chats it kept for Andy to read are put away.
 export function watchOff(dir) {
-  if (dir && existsSync(dir)) writeFileSync(files(dir).off, new Date().toISOString() + "\n");
+  if (dir && existsSync(dir)) {
+    writeFileSync(files(dir).off, new Date().toISOString() + "\n");
+    endPaseoChats(dir);
+  }
 }
 
 // ---- Paseo --------------------------------------------------------------------------------------
@@ -195,7 +199,8 @@ export async function checkOnce({ dir, kind, env = process.env, log = () => {} }
   if (!loaded.ok) return log(`config: ${loaded.errors.join("; ")}`);
   const config = loaded.config;
   // A coordinator and its threads are always Paseo chats, whatever launcher the runners use.
-  const usesPaseo = config.launcher === "paseo" || kind === "coordinator";
+  // So are the members of a run started from a Paseo chat (launch.mjs, runNested).
+  const usesPaseo = config.launcher === "paseo" || kind === "coordinator" || existsSync(path.join(dir, "paseo-chats.jsonl"));
   const hb = readJson(f.heartbeat) || {};
   // The Arbiter, or an Orchestrator in a Paseo chat, is a Paseo agent whatever launcher the
   // members use, so it is told and replaced through Paseo.

@@ -19,7 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseVerdict, readIfExists, verdictPlan } from "../committee/lib/checks.mjs";
 import { FAMILIES, expandHome, loadConfig, resolveRole } from "../committee/lib/config.mjs";
-import { agentLines, killAll, killTree, listAgents, restartAgent, runAgent, trackStarts } from "../committee/lib/launch.mjs";
+import { agentLines, endPaseoChats, killAll, killTree, listAgents, restartAgent, runAgent, trackStarts } from "../committee/lib/launch.mjs";
 import { alive, pad } from "../committee/lib/state.mjs";
 import { loadOrchestration } from "../orchestration/lib/config.mjs";
 
@@ -187,6 +187,8 @@ function cmdNew() {
 function end(dir, state, reason) {
   state.ended = reason;
   saveLoop(dir, state);
+  // The Orchestrator chats the Loop kept in Paseo are put away with it.
+  endPaseoChats(dir);
   const lines = [`Loop ${state.loop} ended: ${reason}.`, ...summary(dir, state)];
   return answer(true, lines, "tell the user how the Loop ended: each judgement's result and every PR in the outcome files, and any question that waits for them.", { ended: reason });
 }
